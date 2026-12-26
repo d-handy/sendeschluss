@@ -24,7 +24,8 @@ chrome edges, neon tubes and CRT monitors. Forms on file paper appear outside th
 1. Low-poly model with few faces. The team colour is a plate on the roof, because the camera looks down.
 2. Render at 640 × 360 with a fixed orthographic camera, pitched 50 degrees, north up, 16 pixels per map cell.
    Shadows fall on the ground only.
-3. A dark outline around every object, light ordered dithering, then a palette of at most 112 colours.
+3. A dark outline around every object, light ordered dithering, then a fixed palette of 112 colours.
+   `tools/palette/palette.py` chooses the colours from the scenes at all four times of day.
 4. Scale 3× without smoothing.
 
 Only Flimmer, lasers, lamps, windows and team plates emit light and receive bloom. Infantry dissolves into

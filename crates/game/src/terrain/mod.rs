@@ -11,11 +11,12 @@ use sim::map::{Map, Terrain};
 use self::canal::CanalOutline;
 use self::mesh_builder::MeshBuilder;
 use self::noise::cell_noise;
+use crate::outline::{DarkOutline, OutlinedMaterial};
 
 const CANAL_DEPTH: f32 = 0.75;
 /// How far a bridge deck reaches onto the banks.
 const DECK_OVERLAP: f32 = 1.0;
-const PARAPET_WIDTH: f32 = 0.16;
+const PARAPET_WIDTH: f32 = 0.3;
 const PARAPET_HEIGHT: f32 = 0.42;
 const LAMP_HEIGHT: f32 = 2.3;
 
@@ -38,6 +39,7 @@ fn spawn_terrain(
     map: Res<TerrainMap>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut outlined_materials: ResMut<Assets<OutlinedMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let map = &map.0;
@@ -73,7 +75,10 @@ fn spawn_terrain(
     }
     commands.spawn((
         Mesh3d(meshes.add(coloured.build())),
-        MeshMaterial3d(materials.add(matt)),
+        MeshMaterial3d(outlined_materials.add(OutlinedMaterial {
+            base: matt,
+            extension: DarkOutline::default(),
+        })),
     ));
 
     let lamp_colour = LinearRgba::rgb(1.0, 0.45, 0.10);

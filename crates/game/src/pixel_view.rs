@@ -1,16 +1,19 @@
-//! Renders the world at a low resolution and scales it up without smoothing.
+//! Renders the world at a low resolution, reduces it to a fixed palette and scales it up without smoothing.
 //!
 //! World units are map cells: x points east, y up and z south.
 
 use bevy::camera::{RenderTarget, ScalingMode};
+use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
-use bevy::image::ImageSampler;
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use bevy::reflect::TypePath;
+use bevy::render::render_resource::{AsBindGroup, TextureFormat};
+use bevy::shader::ShaderRef;
 use bevy::window::PrimaryWindow;
 
 use crate::camera::WorldCamera;
+use crate::palette;
 
 pub const VIEW_WIDTH: u32 = 640;
 pub const VIEW_HEIGHT: u32 = 360;
@@ -18,6 +21,9 @@ pub const PIXELS_PER_CELL: u32 = 16;
 pub const CAMERA_PITCH_DEGREES: f32 = 50.0;
 
 const CAMERA_FAR: f32 = 80.0;
+
+/// Width and height of the pattern in `palette.wesl`.
+const DITHER_PATTERN_SIZE: IVec2 = IVec2::splat(4);
 
 /// Background around the world view and beyond the map.
 const SCREEN_EDGE: Color = Color::srgb_u8(0x05, 0x07, 0x0A);
@@ -29,19 +35,42 @@ pub struct PixelViewPlugin;
 
 impl Plugin for PixelViewPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ClearColor(SCREEN_EDGE))
+        app.add_plugins(UiMaterialPlugin::<PaletteMaterial>::default())
+            .insert_resource(ClearColor(SCREEN_EDGE))
             .add_systems(Startup, spawn_cameras)
-            .add_systems(Update, fit_view_to_window);
+            .add_systems(Update, fit_view_to_window)
+            // After the camera has moved. Otherwise the pattern would lag behind by one picture.
+            .add_systems(PostUpdate, fix_dithering_to_map);
     }
 }
 
 #[derive(Component)]
 struct PixelView;
 
-fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let mut target =
+/// Shows the world view in the colours of the palette.
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+struct PaletteMaterial {
+    #[texture(0)]
+    world: Handle<Image>,
+    #[texture(1, dimension = "3d")]
+    palette: Handle<Image>,
+    #[uniform(2)]
+    dither_offset: UVec2,
+}
+
+impl UiMaterial for PaletteMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/palette.wesl".into()
+    }
+}
+
+fn spawn_cameras(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<PaletteMaterial>>,
+) {
+    let target =
         Image::new_target_texture(VIEW_WIDTH, VIEW_HEIGHT, TextureFormat::Rgba8UnormSrgb, None);
-    target.sampler = ImageSampler::nearest();
     let target = images.add(target);
 
     let camera = WorldCamera::at_start();
@@ -63,6 +92,8 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         }),
         camera.transform(),
         camera,
+        // For the outlines
+        DepthPrepass,
         // Smoothed edges and tone mapping would blur the pixels and shift the colours of the design.
         Msaa::Off,
         Tonemapping::None,
@@ -90,13 +121,29 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         },
         children![(
             PixelView,
-            ImageNode::new(target).with_mode(NodeImageMode::Stretch),
+            MaterialNode(materials.add(PaletteMaterial {
+                world: target,
+                palette: images.add(palette::lookup_table()),
+                dither_offset: UVec2::ZERO,
+            })),
             Node {
                 flex_shrink: 0.0,
                 ..default()
             },
         )],
     ));
+}
+
+/// Moves the dither pattern together with the map. Otherwise the ground would flicker while the camera moves.
+fn fix_dithering_to_map(
+    camera: Single<&WorldCamera, Changed<WorldCamera>>,
+    view: Single<&MaterialNode<PaletteMaterial>, With<PixelView>>,
+    mut materials: ResMut<Assets<PaletteMaterial>>,
+) {
+    if let Some(mut material) = materials.get_mut(&view.0) {
+        let offset = camera.centre_pixel().rem_euclid(DITHER_PATTERN_SIZE);
+        material.dither_offset = offset.as_uvec2();
+    }
 }
 
 fn fit_view_to_window(

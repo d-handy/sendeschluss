@@ -50,9 +50,13 @@ impl WorldCamera {
         }
     }
 
-    /// Rounds to whole pixels. Otherwise edges would jump between pixels while the camera moves.
+    /// Centre of the view. Without rounding, edges would jump between pixels while the camera moves.
+    pub fn centre_pixel(&self) -> IVec2 {
+        self.centre.round().as_ivec2()
+    }
+
     pub fn transform(&self) -> Transform {
-        let focus = self.centre.round() / pixels_per_cell();
+        let focus = self.centre_pixel().as_vec2() / pixels_per_cell();
         let focus = Vec3::new(focus.x, 0.0, focus.y);
         let pitch = CAMERA_PITCH_DEGREES.to_radians();
         let towards_camera = Vec3::new(0.0, pitch.sin(), pitch.cos());

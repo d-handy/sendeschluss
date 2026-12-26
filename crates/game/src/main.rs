@@ -1,6 +1,8 @@
 mod camera;
 mod lighting;
 mod main_menu;
+mod outline;
+mod palette;
 mod pixel_view;
 mod terrain;
 
@@ -15,6 +17,7 @@ use sim::map::Map;
 use crate::camera::CameraPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
+use crate::outline::OutlinePlugin;
 use crate::pixel_view::PixelViewPlugin;
 use crate::terrain::TerrainPlugin;
 
@@ -42,6 +45,7 @@ fn main() -> AppExit {
             CameraPlugin { map_size },
             PixelViewPlugin,
             LightingPlugin,
+            OutlinePlugin,
             TerrainPlugin { map },
             MainMenuPlugin,
         ))
