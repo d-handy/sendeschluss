@@ -120,7 +120,7 @@ fn title_and_buttons(fonts: &Fonts) -> impl Bundle {
             title_line("SCHLUSS", TITLE_ORANGE, fonts),
             (
                 text(
-                    "Seit zwölf Jahren wächst der Flimmer. Die\nBundeswehr hat das Formular dafür.",
+                    "Der Feind greift an.\nEin Arbeitskreis wurde gebildet.",
                     &fonts.monitor,
                     32.0,
                     PHOSPHOR,

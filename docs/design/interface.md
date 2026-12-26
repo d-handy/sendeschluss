@@ -1,7 +1,9 @@
+![Interface design](../images/banner-interface.png)
+
 # Interface and visual design
 
 This document records the look of Sendeschluss as designed in December 2026. It complements the
-[game concept](../concept.md). Previews of every screen are in [`screens/`](screens/); they are reduced in size.
+[game concept](../concept.md). Previews of every screen are [below](#screens); they are reduced in size.
 The full-size design lives on a private design canvas and can be exported from there as PNG.
 
 Everything marked *placeholder* was invented for the mock-ups and is not a design decision.
@@ -85,22 +87,24 @@ are drawn in the world's pixel grid.
 
 ## Screens
 
-| Screen | Preview | Notes |
-|---|---|---|
-| Battle, variant A | `01-battle-hud-a.jpg` | Tabs switch in the prototype |
-| Battle, variant B | `02-battle-hud-b-alternative.jpg` | Alternative, not built |
-| Battle states | `03-battle-states.jpg` | Reference sheet |
-| Victory and defeat banner | `04-victory-defeat-overlay.jpg` | |
-| Pause menu | `05-pause-menu.jpg` | Opened with F10 |
-| Settings | `06-settings.jpg` | Picture, sound, controls, language |
-| Main menu | `07-main-menu.jpg` | Night scene behind a chrome title |
-| Briefing | `08-briefing.jpg` | Blitz and the exercise order as a form |
-| After-action report | `09-after-action-report.jpg` | Form with stamp; Kniffka's expression follows the result. Watching a replay follows after version 1. |
-| Day and night | `10-day-night-cycle.jpg` | One section of the scene under four lighting setups |
-| Characters | `11-characters.jpg` | Five busts, four expressions each |
-| Style sheet | `12-style-sheet.jpg` | Colours, type, components, units, effects |
-| Broadcast takeover | `13-broadcast-takeover.jpg` | After version 1 |
-| Programme announcement | `14-programme-announcement.jpg` | After version 1 |
+Click a preview to enlarge it.
+
+| Screen | Preview |
+|---|---|
+| **Battle, variant A**<br>Tabs switch in the prototype | [<img src="screens/01-battle-hud-a.jpg" width="420" alt="Battle, variant A">](screens/01-battle-hud-a.jpg) |
+| **Battle, variant B**<br>Alternative, not built | [<img src="screens/02-battle-hud-b-alternative.jpg" width="420" alt="Battle, variant B">](screens/02-battle-hud-b-alternative.jpg) |
+| **Battle states**<br>Reference sheet | [<img src="screens/03-battle-states.jpg" width="420" alt="Battle states">](screens/03-battle-states.jpg) |
+| **Victory and defeat banner** | [<img src="screens/04-victory-defeat-overlay.jpg" width="420" alt="Victory and defeat banner">](screens/04-victory-defeat-overlay.jpg) |
+| **Pause menu**<br>Opened with F10 | [<img src="screens/05-pause-menu.jpg" width="420" alt="Pause menu">](screens/05-pause-menu.jpg) |
+| **Settings**<br>Picture, sound, controls, language | [<img src="screens/06-settings.jpg" width="420" alt="Settings">](screens/06-settings.jpg) |
+| **Main menu**<br>Night scene behind a chrome title | [<img src="screens/07-main-menu.jpg" width="420" alt="Main menu">](screens/07-main-menu.jpg) |
+| **Briefing**<br>Blitz and the exercise order as a form | [<img src="screens/08-briefing.jpg" width="420" alt="Briefing">](screens/08-briefing.jpg) |
+| **After-action report**<br>Form with stamp; Kniffka's expression follows the result. Watching a replay follows after version 1. | [<img src="screens/09-after-action-report.jpg" width="420" alt="After-action report">](screens/09-after-action-report.jpg) |
+| **Day and night**<br>One section of the scene under four lighting setups | [<img src="screens/10-day-night-cycle.jpg" width="420" alt="Day and night">](screens/10-day-night-cycle.jpg) |
+| **Characters**<br>Five busts, four expressions each | [<img src="screens/11-characters.jpg" width="420" alt="Characters">](screens/11-characters.jpg) |
+| **Style sheet**<br>Colours, type, components, units, effects | [<img src="screens/12-style-sheet.jpg" width="420" alt="Style sheet">](screens/12-style-sheet.jpg) |
+| **Broadcast takeover**<br>After version 1 | [<img src="screens/13-broadcast-takeover.jpg" width="420" alt="Broadcast takeover">](screens/13-broadcast-takeover.jpg) |
+| **Programme announcement**<br>After version 1 | [<img src="screens/14-programme-announcement.jpg" width="420" alt="Programme announcement">](screens/14-programme-announcement.jpg) |
 
 ## Day and night
 
