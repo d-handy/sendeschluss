@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use sim::map::{Map, Terrain};
 
 use super::mesh_builder::MeshBuilder;
+use crate::pixel_view::CAMERA_PITCH_DEGREES;
 
 /// Edge length of the squares that approximate the outline, in cells.
 const STEP: f32 = 0.5;
@@ -127,9 +128,11 @@ pub fn add_ground(mesh: &mut MeshBuilder, map: &Map, outline: &CanalOutline) {
 /// Adds one surface below the whole map. The ground hides it everywhere but in the canal.
 pub fn add_water(mesh: &mut MeshBuilder, map: &Map, depth: f32) {
     let (width, height) = (map.width() as f32, map.height() as f32);
+    // Seen from the pitched camera, the lower surface lies too far south and would show below the edge of the map.
+    let north = depth / CAMERA_PITCH_DEGREES.to_radians().tan();
     mesh.quad(
         [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)]
-            .map(|(x, z)| Vec3::new(x, -depth, z)),
+            .map(|(x, z)| Vec3::new(x, -depth, z - north)),
         Vec3::Y,
         Color::WHITE,
     );

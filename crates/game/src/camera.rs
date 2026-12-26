@@ -1,0 +1,216 @@
+//! Moves the camera over the map with the arrow keys and the screen edge.
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use crate::main_menu::Screen;
+use crate::pixel_view::{CAMERA_PITCH_DEGREES, PIXELS_PER_CELL, VIEW_HEIGHT, VIEW_WIDTH};
+
+const DISTANCE: f32 = 40.0;
+
+/// Map cell in the centre of the view at the start: the left bridge.
+const START: Vec2 = Vec2::new(37.0, 47.8);
+
+/// Speed in pixels of the world view per second.
+const SPEED: f32 = 400.0;
+
+/// Width of the strip along the window border that moves the camera, in physical pixels.
+const EDGE_WIDTH: f32 = 3.0;
+
+// The battle HUD covers this much of the view, in pixels of the world view. The camera goes past the map by the same
+// amount, so that the player can see every cell.
+const HUD_TOP: f32 = 20.0;
+const HUD_RIGHT: f32 = 114.0;
+const HUD_BOTTOM: f32 = 42.0;
+
+pub struct CameraPlugin {
+    /// Width and height of the map in cells.
+    pub map_size: Vec2,
+}
+
+impl Plugin for CameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(CameraLimits::new(self.map_size))
+            .add_systems(Update, move_camera.run_if(in_state(Screen::Battle)));
+    }
+}
+
+/// Position of the camera over the map.
+#[derive(Component)]
+#[require(Transform)]
+pub struct WorldCamera {
+    /// Centre of the view in pixels of the world view, counted east and south from the corner of the map.
+    centre: Vec2,
+}
+
+impl WorldCamera {
+    pub fn at_start() -> Self {
+        Self {
+            centre: START * pixels_per_cell(),
+        }
+    }
+
+    /// Rounds to whole pixels. Otherwise edges would jump between pixels while the camera moves.
+    pub fn transform(&self) -> Transform {
+        let focus = self.centre.round() / pixels_per_cell();
+        let focus = Vec3::new(focus.x, 0.0, focus.y);
+        let pitch = CAMERA_PITCH_DEGREES.to_radians();
+        let towards_camera = Vec3::new(0.0, pitch.sin(), pitch.cos());
+        Transform::from_translation(focus + towards_camera * DISTANCE).looking_at(focus, Vec3::Y)
+    }
+}
+
+/// Size of a ground cell on the screen. The pitch shortens it from north to south.
+fn pixels_per_cell() -> Vec2 {
+    PIXELS_PER_CELL as f32 * Vec2::new(1.0, CAMERA_PITCH_DEGREES.to_radians().sin())
+}
+
+/// Allowed positions of the view centre.
+#[derive(Resource)]
+struct CameraLimits(Rect);
+
+impl CameraLimits {
+    fn new(map_size: Vec2) -> Self {
+        let half_view = Vec2::new(VIEW_WIDTH as f32, VIEW_HEIGHT as f32) / 2.0;
+        let min = half_view - Vec2::new(0.0, HUD_TOP);
+        let max = map_size * pixels_per_cell() - half_view + Vec2::new(HUD_RIGHT, HUD_BOTTOM);
+        // A map smaller than the view stays in the middle.
+        let middle = (min + max) / 2.0;
+        Self(Rect {
+            min: min.min(middle),
+            max: max.max(middle),
+        })
+    }
+
+    fn clamp(&self, centre: Vec2) -> Vec2 {
+        centre.clamp(self.0.min, self.0.max)
+    }
+}
+
+fn move_camera(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    limits: Res<CameraLimits>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&mut WorldCamera, &mut Transform)>,
+) {
+    let edge = match window.physical_cursor_position() {
+        Some(cursor) if window.focused => edge_direction(cursor, window.physical_size().as_vec2()),
+        _ => Vec2::ZERO,
+    };
+    let direction = (key_direction(&keys) + edge).clamp(Vec2::NEG_ONE, Vec2::ONE);
+    if direction == Vec2::ZERO {
+        return;
+    }
+    let (mut camera, mut transform) = camera.into_inner();
+    let step = direction.normalize() * SPEED * time.delta_secs();
+    camera.centre = limits.clamp(camera.centre + step);
+    transform.set_if_neq(camera.transform());
+}
+
+fn key_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
+    let axis = |negative, positive| {
+        f32::from(u8::from(keys.pressed(positive))) - f32::from(u8::from(keys.pressed(negative)))
+    };
+    Vec2::new(
+        axis(KeyCode::ArrowLeft, KeyCode::ArrowRight),
+        axis(KeyCode::ArrowUp, KeyCode::ArrowDown),
+    )
+}
+
+fn edge_direction(cursor: Vec2, window: Vec2) -> Vec2 {
+    let axis = |position: f32, size: f32| {
+        if position < EDGE_WIDTH {
+            -1.0
+        } else if position >= size - EDGE_WIDTH {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    Vec2::new(axis(cursor.x, window.x), axis(cursor.y, window.y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAP_SIZE: Vec2 = Vec2::new(128.0, 128.0);
+
+    /// Position of a ground point in the view, in pixels from the top left corner.
+    fn on_screen(camera: &WorldCamera, cell: Vec2) -> Vec2 {
+        let point = Vec3::new(cell.x, 0.0, cell.y);
+        let point = camera
+            .transform()
+            .to_matrix()
+            .inverse()
+            .transform_point3(point);
+        Vec2::new(VIEW_WIDTH as f32 / 2.0, VIEW_HEIGHT as f32 / 2.0)
+            + Vec2::new(point.x, -point.y) * PIXELS_PER_CELL as f32
+    }
+
+    #[test]
+    fn moves_the_picture_by_whole_pixels() {
+        let still = on_screen(&WorldCamera::at_start(), START);
+        for step in [0.3, 0.8, 7.45, 300.6] {
+            let mut camera = WorldCamera::at_start();
+            camera.centre += Vec2::splat(step);
+            let moved = on_screen(&camera, START) - still;
+            assert!(
+                moved.distance(moved.round()) < 0.01,
+                "step {step} moves the picture by {moved}"
+            );
+        }
+    }
+
+    #[test]
+    fn shows_every_corner_of_the_map_beside_the_hud() {
+        let limits = CameraLimits::new(MAP_SIZE);
+        let free = Rect::new(
+            0.0,
+            HUD_TOP,
+            VIEW_WIDTH as f32 - HUD_RIGHT,
+            VIEW_HEIGHT as f32 - HUD_BOTTOM,
+        );
+        for (corner, expected) in [
+            (Vec2::ZERO, free.min),
+            (MAP_SIZE, free.max),
+            (MAP_SIZE.with_y(0.0), Vec2::new(free.max.x, free.min.y)),
+            (MAP_SIZE.with_x(0.0), Vec2::new(free.min.x, free.max.y)),
+        ] {
+            let camera = WorldCamera {
+                centre: limits.clamp((corner - MAP_SIZE / 2.0) * 1000.0),
+            };
+            let position = on_screen(&camera, corner);
+            assert!(
+                position.distance(expected) < 1.0,
+                "corner {corner} is at {position}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_a_small_map_in_place() {
+        let limits = CameraLimits::new(Vec2::splat(4.0));
+        assert_eq!(limits.clamp(Vec2::ZERO), limits.clamp(Vec2::splat(9999.0)));
+    }
+
+    #[test]
+    fn only_the_window_border_moves_the_camera() {
+        let window = Vec2::new(1920.0, 1080.0);
+        for (cursor, direction) in [
+            ((0.0, 500.0), (-1.0, 0.0)),
+            ((1919.0, 500.0), (1.0, 0.0)),
+            ((900.0, 0.0), (0.0, -1.0)),
+            ((1919.0, 1079.0), (1.0, 1.0)),
+            ((900.0, 500.0), (0.0, 0.0)),
+            ((3.0, 1076.0), (0.0, 0.0)),
+        ] {
+            assert_eq!(
+                edge_direction(cursor.into(), window),
+                direction.into(),
+                "cursor at {cursor:?}"
+            );
+        }
+    }
+}

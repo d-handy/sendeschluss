@@ -98,7 +98,8 @@ The [interface design](design/interface.md) records colours, type, layout and li
 - The world is 3D with low-poly models, shadows, bloom and particles. It is rendered at 640 × 360 and scaled up three
   times without smoothing, so it looks like pixel art. The interface on top is sharp at full resolution.
 - The camera is fixed: orthographic, pitched 50 degrees, north up, 16 pixels per cell. There is no zoom in version 1,
-  because it would break the pixel grid.
+  because it would break the pixel grid. It moves by whole pixels and goes past the map only as far as the battle HUD
+  covers the picture.
 - Four lighting setups: morning, noon, dusk and night. The time of day changes the picture, not the rules.
 - Characters are pixel art busts in a monitor frame, with four expressions each. There are no videos.
 - Python scripts generate the placeholders. Those in `tools/placeholders` draw portraits, build tiles and reference
@@ -120,7 +121,7 @@ The [interface design](design/interface.md) records colours, type, layout and li
 | Map | 128 × 128 cells of 4 m, flat, rocks and water as obstacles, bridges across the water |
 | Movement | A* per unit with a limited number of searches per step. A cell holds one vehicle or four infantry. |
 | Computer opponent | Build list and attack waves, using the same commands and rules as the player |
-| Controls | Left click selects, right click commands, box selection, control groups, rally points, build bar on the right, minimap |
+| Controls | Arrow keys or screen edge move the camera, left click selects, right click commands, box selection, control groups, rally points, build bar on the right, minimap |
 | User interface | Bevy UI |
 | Game values | RON files |
 | Text | Language files, German first |
