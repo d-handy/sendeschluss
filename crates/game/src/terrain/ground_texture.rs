@@ -10,6 +10,7 @@ use super::canal::CanalOutline;
 use super::details::is_blade;
 use super::noise::{cell_noise, smooth_noise};
 use super::roads::Roads;
+use super::woods::is_forest_floor;
 use super::{deck, rock_share};
 use crate::pixel_view::{CAMERA_PITCH_DEGREES, PIXELS_PER_CELL};
 
@@ -26,6 +27,8 @@ pub fn paint_ground(map: &Map, outline: &CanalOutline, bridges: &[Rect], roads: 
             coping(point)
         } else if let Some(colour) = roads.colour_at(point, grain) {
             colour
+        } else if is_forest_floor(map, point) {
+            grass(point, grain) * 0.7
         } else if is_blade(point) {
             Vec3::new(0.42, 0.45, 0.25)
         } else {

@@ -37,6 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (#13).
 - Two motorways cross the bridges of the first map, and tracks connect them. Stones, bushes, grass and reflector posts
   break up the open ground. Map files describe the roads in the list `roads` (#76).
+- The first map has woods, car wrecks, concrete barriers and two transmitter masts. Only soldiers can enter woods, and no
+  unit can enter the other obstacles. Map files write wood as `T` and list the obstacles in `props` (#77).
 
 ### Changed
 

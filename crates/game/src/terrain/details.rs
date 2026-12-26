@@ -69,12 +69,19 @@ pub fn add_details(mesh: &mut MeshBuilder, map: &Map, outline: &CanalOutline, ro
 }
 
 fn place_details(map: &Map, outline: &CanalOutline, roads: &Roads) -> Vec<(Detail, Vec2)> {
+    let prop_cells: Vec<(usize, usize)> = map
+        .props()
+        .iter()
+        .flat_map(|prop| prop.cells())
+        .map(|cell| (cell.x.into(), cell.y.into()))
+        .collect();
     let is_free = |point: Vec2| {
         let cell = point.floor().as_ivec2();
         let (Ok(x), Ok(y)) = (usize::try_from(cell.x), usize::try_from(cell.y)) else {
             return false;
         };
         map.terrain(x, y) == Some(Terrain::Ground)
+            && !prop_cells.contains(&(x, y))
             && rock_share(map, point) == 0.0
             && outline.wetness(point) < DRY
     };
@@ -162,6 +169,12 @@ mod tests {
             let terrain = map.terrain(place.x as usize, place.y as usize);
             assert_eq!(terrain, Some(Terrain::Ground), "{detail:?} at {place}");
             assert!(roads.are_clear_of(place, 0.5), "{detail:?} at {place}");
+            let is_on_prop = map
+                .props()
+                .iter()
+                .flat_map(|prop| prop.cells())
+                .any(|cell| Vec2::new(cell.x.into(), cell.y.into()) == place.floor());
+            assert!(!is_on_prop, "{detail:?} at {place}");
         }
     }
 
