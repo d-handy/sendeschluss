@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - README and documents have banners in the look of the game, screenshots and an overview page (#55).
 - The arrow keys and the screen edge move the camera over the map (#6).
 - Objects have dark outlines, and the world uses light dithering and a fixed palette of 112 colours (#52).
+- `sim` advances the battle in 20 steps per second and changes it only through commands. Replaying the commands of a
+  match gives the same checksum after every step. Units move in a straight line for now (#7).
 
 ### Changed
 

@@ -3,4 +3,8 @@
 // Float results can differ between machines, which would break replays and lockstep multiplayer.
 #![deny(clippy::float_arithmetic)]
 
+pub mod checksum;
 pub mod map;
+pub mod random;
+pub mod replay;
+pub mod simulation;

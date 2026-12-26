@@ -1,0 +1,102 @@
+//! A match stored as its seed and commands.
+
+use std::collections::BTreeMap;
+
+use crate::simulation::Command;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replay {
+    pub seed: u64,
+    commands: BTreeMap<u32, Vec<Command>>,
+}
+
+impl Replay {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            commands: BTreeMap::new(),
+        }
+    }
+
+    /// Adds a command after all others of the same step.
+    pub fn record(&mut self, step: u32, command: Command) {
+        self.commands.entry(step).or_default().push(command);
+    }
+
+    /// Commands for one step in the order in which they were recorded.
+    pub fn commands_at(&self, step: u32) -> &[Command] {
+        self.commands.get(&step).map_or(&[], Vec::as_slice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::Map;
+    use crate::random::Random;
+    use crate::simulation::{Cell, Simulation, UnitId};
+
+    const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
+    const STEPS: u32 = 1000;
+    const UNITS: u16 = 20;
+
+    /// A command to a random unit in every fifth step.
+    fn example() -> Replay {
+        let mut replay = Replay::new(1990);
+        let mut random = Random::new(7);
+        let mut below = |limit: u64| random.next_u64() % limit;
+        for step in (0..STEPS).step_by(5) {
+            let command = Command::Move {
+                unit: UnitId(below(UNITS.into()) as u32),
+                to: Cell {
+                    x: below(128) as u16,
+                    y: below(128) as u16,
+                },
+            };
+            replay.record(step, command);
+        }
+        replay
+    }
+
+    /// Checksum after each step.
+    fn checksums(replay: &Replay) -> Vec<u64> {
+        let map = Map::from_ron(MANOEVER).unwrap();
+        let start_cells: Vec<Cell> = (0..UNITS).map(|i| Cell { x: 10 + i, y: 10 }).collect();
+        let mut simulation = Simulation::new(map, replay.seed, &start_cells);
+        (0..STEPS)
+            .map(|step| {
+                assert_eq!(simulation.step(), step);
+                simulation.advance(replay.commands_at(step));
+                simulation.checksum()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn same_commands_give_the_same_checksum_after_every_step() {
+        assert_eq!(checksums(&example()), checksums(&example()));
+    }
+
+    #[test]
+    fn checksums_differ_from_the_step_of_an_extra_command() {
+        let mut changed = example();
+        changed.record(
+            501,
+            Command::Move {
+                unit: UnitId(0),
+                to: Cell { x: 0, y: 0 },
+            },
+        );
+
+        let (original, changed) = (checksums(&example()), checksums(&changed));
+        assert_eq!(original[..501], changed[..501]);
+        assert_ne!(original[501], changed[501]);
+    }
+
+    #[test]
+    fn seed_changes_the_checksum() {
+        let mut other_seed = example();
+        other_seed.seed += 1;
+        assert_ne!(checksums(&example())[0], checksums(&other_seed)[0]);
+    }
+}
