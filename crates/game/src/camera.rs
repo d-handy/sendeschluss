@@ -8,7 +8,7 @@ use crate::pixel_view::{CAMERA_PITCH_DEGREES, PIXELS_PER_CELL, VIEW_HEIGHT, VIEW
 
 const DISTANCE: f32 = 40.0;
 
-/// Map cell in the centre of the view at the start: the left bridge.
+/// Map cell in the centre of the view behind the main menu: the left bridge.
 const START: Vec2 = Vec2::new(37.0, 47.8);
 
 /// Speed in pixels of the world view per second.
@@ -26,12 +26,25 @@ const HUD_BOTTOM: f32 = 63.0;
 pub struct CameraPlugin {
     /// Width and height of the map in cells.
     pub map_size: Vec2,
+    /// Map cell in the centre of the view when the battle begins.
+    pub battle_start: Option<Vec2>,
 }
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CameraLimits::new(self.map_size))
             .add_systems(Update, move_camera.run_if(in_state(Screen::Battle)));
+        if let Some(cell) = self.battle_start {
+            let look_at_start =
+                move |limits: Res<CameraLimits>,
+                      camera: Single<(&mut WorldCamera, &mut Transform)>| {
+                    let (mut camera, mut transform) = camera.into_inner();
+                    camera.centre = limits.clamp(cell * pixels_per_cell());
+                    *transform = camera.transform();
+                };
+            // Only once, so that the view stays in place when the player comes back from the menu.
+            app.add_systems(OnEnter(Screen::Battle), look_at_start.run_if(run_once));
+        }
     }
 }
 
@@ -65,7 +78,7 @@ impl WorldCamera {
 }
 
 /// Size of a ground cell on the screen. The pitch shortens it from north to south.
-fn pixels_per_cell() -> Vec2 {
+pub fn pixels_per_cell() -> Vec2 {
     PIXELS_PER_CELL as f32 * Vec2::new(1.0, CAMERA_PITCH_DEGREES.to_radians().sin())
 }
 
