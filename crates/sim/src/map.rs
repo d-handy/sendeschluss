@@ -187,9 +187,14 @@ impl Map {
 
     /// Whether units of this type can enter the cell. Nobody can leave the map.
     pub fn is_open_to(&self, kind: UnitKind, cell: Cell) -> bool {
-        let (x, y) = (cell.x.into(), cell.y.into());
-        self.terrain(x, y).is_some_and(Terrain::is_passable)
-            && (!kind.is_vehicle() || self.vehicle_cells[y * self.width + x])
+        let index = usize::from(cell.y) * self.width + usize::from(cell.x);
+        self.is_passable(cell) && (!kind.is_vehicle() || self.vehicle_cells[index])
+    }
+
+    /// Whether the cell is on the map and neither rock nor water.
+    pub(crate) fn is_passable(&self, cell: Cell) -> bool {
+        self.terrain(cell.x.into(), cell.y.into())
+            .is_some_and(Terrain::is_passable)
     }
 
     /// Vehicles are wider than a cell. They keep one cell away from rock and water, but not from the edge of the map.

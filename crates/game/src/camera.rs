@@ -69,6 +69,11 @@ impl WorldCamera {
         self.centre.round().as_ivec2()
     }
 
+    /// Top left corner of the view, in the same pixels as the centre.
+    pub fn corner_pixel(&self) -> IVec2 {
+        self.centre_pixel() - IVec2::new(VIEW_WIDTH as i32, VIEW_HEIGHT as i32) / 2
+    }
+
     pub fn transform(&self) -> Transform {
         let focus = self.centre_pixel().as_vec2() / pixels_per_cell();
         let focus = Vec3::new(focus.x, 0.0, focus.y);
@@ -85,7 +90,7 @@ pub fn pixels_per_cell() -> Vec2 {
 
 /// Allowed positions of the view centre.
 #[derive(Resource)]
-struct CameraLimits(Rect);
+pub struct CameraLimits(Rect);
 
 impl CameraLimits {
     fn new(map_size: Vec2) -> Self {
@@ -125,7 +130,7 @@ fn confine_cursor(
     }
 }
 
-fn move_camera(
+pub fn move_camera(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     limits: Res<CameraLimits>,
@@ -199,6 +204,20 @@ mod tests {
             assert!(
                 moved.distance(moved.round()) < 0.01,
                 "step {step} moves the picture by {moved}"
+            );
+        }
+    }
+
+    #[test]
+    fn corner_pixel_leads_from_the_map_to_the_view() {
+        let mut camera = WorldCamera::at_start();
+        camera.centre += Vec2::new(123.4, -56.7);
+        for cell in [START, Vec2::new(40.5, 45.25)] {
+            let position = cell * pixels_per_cell() - camera.corner_pixel().as_vec2();
+            let expected = on_screen(&camera, cell);
+            assert!(
+                position.distance(expected) < 0.01,
+                "cell {cell} is at {position}, expected {expected}"
             );
         }
     }

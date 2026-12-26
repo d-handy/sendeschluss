@@ -17,6 +17,7 @@ use crate::palette;
 
 pub const VIEW_WIDTH: u32 = 960;
 pub const VIEW_HEIGHT: u32 = 540;
+const VIEW_SIZE: Vec2 = Vec2::new(VIEW_WIDTH as f32, VIEW_HEIGHT as f32);
 pub const PIXELS_PER_CELL: u32 = 32;
 pub const CAMERA_PITCH_DEGREES: f32 = 50.0;
 
@@ -37,6 +38,7 @@ impl Plugin for PixelViewPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<PaletteMaterial>::default())
             .insert_resource(ClearColor(SCREEN_EDGE))
+            .init_resource::<ViewLayout>()
             .add_systems(Startup, spawn_cameras)
             .add_systems(Update, fit_view_to_window)
             // After the camera has moved. Otherwise the pattern would lag behind by one picture.
@@ -44,8 +46,48 @@ impl Plugin for PixelViewPlugin {
     }
 }
 
+/// Interface node with the world view. Its children lie over the world.
 #[derive(Component)]
-struct PixelView;
+pub struct PixelView;
+
+/// Place of the world view in the window.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct ViewLayout {
+    /// Top left corner in physical pixels.
+    corner: Vec2,
+    /// Physical pixels per pixel of the world view.
+    scale: f32,
+    /// Units of the interface per pixel of the world view.
+    pub units_per_pixel: f32,
+}
+
+impl Default for ViewLayout {
+    fn default() -> Self {
+        Self {
+            corner: Vec2::ZERO,
+            scale: 1.0,
+            units_per_pixel: 1.0,
+        }
+    }
+}
+
+impl ViewLayout {
+    fn new(window_pixels: UVec2, pixels_per_unit: f32) -> Self {
+        let scale = integer_scale(window_pixels) as f32;
+        Self {
+            corner: (window_pixels.as_vec2() - VIEW_SIZE * scale) / 2.0,
+            scale,
+            units_per_pixel: scale / pixels_per_unit,
+        }
+    }
+
+    /// Pixel of the world view under a cursor position in physical pixels. Beside the view, it is the closest one.
+    pub fn pixel_at(&self, cursor: Vec2) -> Vec2 {
+        ((cursor - self.corner) / self.scale)
+            .floor()
+            .clamp(Vec2::ZERO, VIEW_SIZE - 1.0)
+    }
+}
 
 /// Shows the world view in the colours of the palette.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
@@ -128,6 +170,7 @@ fn spawn_cameras(
             })),
             Node {
                 flex_shrink: 0.0,
+                overflow: Overflow::clip(),
                 ..default()
             },
         )],
@@ -150,6 +193,7 @@ fn fit_view_to_window(
     window: Single<Ref<Window>, With<PrimaryWindow>>,
     mut view: Single<&mut Node, With<PixelView>>,
     mut ui_scale: ResMut<UiScale>,
+    mut layout: ResMut<ViewLayout>,
 ) {
     if !window.is_changed() {
         return;
@@ -162,9 +206,10 @@ fn fit_view_to_window(
     ui_scale.0 = pixels_per_unit / window.scale_factor();
 
     // The world keeps whole factors, whatever the scale of the interface.
-    let scale = integer_scale(window_pixels);
-    view.width = px((VIEW_WIDTH * scale) as f32 / pixels_per_unit);
-    view.height = px((VIEW_HEIGHT * scale) as f32 / pixels_per_unit);
+    let new_layout = ViewLayout::new(window_pixels, pixels_per_unit);
+    view.width = px(VIEW_SIZE.x * new_layout.units_per_pixel);
+    view.height = px(VIEW_SIZE.y * new_layout.units_per_pixel);
+    layout.set_if_neq(new_layout);
 }
 
 /// Largest whole factor at which the view fits into the window, but at least 1.
@@ -177,6 +222,21 @@ fn integer_scale(window_pixels: UVec2) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_pixel_under_the_cursor() {
+        // Scaled twice, the view leaves a border of 320 pixels at the sides and 180 above and below.
+        let layout = ViewLayout::new(UVec2::new(2560, 1440), 4.0 / 3.0);
+        for (cursor, pixel) in [
+            ((320.0, 180.0), (0.0, 0.0)),
+            ((323.0, 181.9), (1.0, 0.0)),
+            ((2239.0, 1259.0), (959.0, 539.0)),
+            ((0.0, 1439.0), (0.0, 539.0)),
+        ] {
+            assert_eq!(layout.pixel_at(cursor.into()), pixel.into(), "{cursor:?}");
+        }
+        assert!((layout.units_per_pixel - 1.5).abs() < 1e-4);
+    }
 
     #[test]
     fn scales_by_the_largest_whole_factor_that_fits() {

@@ -93,6 +93,8 @@ pub(crate) fn free_place(units: &[Unit], index: usize, cell: Cell) -> Option<Pla
 /// Other units on the map, as a path search for one unit sees them. Driving units do not count, because they will have
 /// left. The exception are slower units that the unit wants to overtake.
 pub(crate) struct Obstacles {
+    /// Type of the unit that searches.
+    kind: UnitKind,
     /// Space that is taken up in each cell, in soldiers.
     standing: Vec<u8>,
     /// The same for units that wait or that are to be overtaken. They only make a cell unattractive.
@@ -105,6 +107,7 @@ impl Obstacles {
     pub fn none(map: &Map, kind: UnitKind) -> Self {
         let empty = vec![0; map.width() * map.height()];
         Self {
+            kind,
             standing: empty.clone(),
             waiting: empty,
             allowed: SOLDIERS_PER_CELL - space(kind),
@@ -122,7 +125,7 @@ impl Obstacles {
             let reach = clearance(unit.kind, other.kind).into();
             let space = space(other.kind);
             if !other.is_moving() || (other.is_waiting() && !unit.is_patient()) {
-                fill(&mut obstacles.standing, map, other.place.cell, reach, space);
+                obstacles.add_standing(map, other.kind, other.place.cell);
             } else if other.is_waiting() {
                 fill(&mut obstacles.waiting, map, other.place.cell, reach, space);
             } else if unit.wants_to_overtake && speed(other) < speed(unit) {
@@ -132,6 +135,12 @@ impl Obstacles {
             }
         }
         obstacles
+    }
+
+    /// Adds a unit of this type that stays in the cell.
+    pub fn add_standing(&mut self, map: &Map, kind: UnitKind, cell: Cell) {
+        let reach = clearance(self.kind, kind).into();
+        fill(&mut self.standing, map, cell, reach, space(kind));
     }
 
     /// Whether the unit cannot enter the cell. Cells count row by row.

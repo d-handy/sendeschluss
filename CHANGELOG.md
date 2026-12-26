@@ -25,14 +25,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `manoever.ron` places one of every type per side (#8).
 - The main menu plays the march "Alte Kameraden" in a recording from the early 20th century (#63).
 - Placeholder models of the five units, built by a Blender script. Turrets, wheels and legs are separate objects (#11).
-- `game` shows the units, runs the simulation during the battle and moves the units smoothly between its steps. The units
-  of the player drive to a point and back until they can be given orders (#12).
+- `game` shows the units, runs the simulation during the battle and moves the units smoothly between its steps (#12).
 - Units drive around rocks and water and use bridges. Vehicles keep one cell away from rocks and water, so only soldiers
   fit through narrow gaps. If units cannot reach their goal, they go to the closest cell that they can reach. At most
   eight paths are searched per step (#9).
 - Units no longer pass through each other. A cell holds four soldiers or one vehicle, and the cells around a vehicle stay
   free. Blocked units wait for a second before they search for another path. Fast units slow down behind slower ones and
   overtake them if there is room (#10).
+- The player can select units with a click or by dragging a box, add and remove units with Shift, and store groups with
+  Ctrl and the keys 1 to 9. A right click sends the selected units to a place, where each one gets a cell of its own
+  (#13).
 
 ### Changed
 
