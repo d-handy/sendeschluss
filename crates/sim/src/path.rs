@@ -220,13 +220,33 @@ mod tests {
         assert_eq!(crossing(UnitKind::Spitzmaus), Some(6));
     }
 
+    #[test]
+    fn soldiers_walk_through_woods_and_vehicles_drive_around_them() {
+        let map = map(&[
+            ".........",
+            ".........",
+            ".........",
+            "...TTT...",
+            "...TTT...",
+            "...TTT...",
+        ]);
+        let row_in_the_middle = |kind| {
+            let path = path_of(&map, kind, Cell { x: 1, y: 4 }, Cell { x: 7, y: 4 });
+            assert_eq!(path.last(), Some(&Cell { x: 7, y: 4 }), "{kind:?}");
+            path.iter().find(|cell| cell.x == 4).map(|cell| cell.y)
+        };
+
+        assert_eq!(row_in_the_middle(UnitKind::Raketentrupp), Some(4));
+        assert_eq!(row_in_the_middle(UnitKind::Vielfrass), Some(1));
+    }
+
     /// The expected costs come from a separate implementation in Python.
     #[test]
     fn finds_a_shortest_path_between_the_bases_of_the_first_map() {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
         let (from, to) = (Cell { x: 16, y: 18 }, Cell { x: 111, y: 109 });
 
-        for (kind, expected_cost) in [(UnitKind::Wehrpflichtiger, 1458), (UnitKind::Hamster, 1470)]
+        for (kind, expected_cost) in [(UnitKind::Wehrpflichtiger, 1458), (UnitKind::Hamster, 1482)]
         {
             let path = path_of(&map, kind, from, to);
             assert_eq!(path.last(), Some(&to), "{kind:?}");

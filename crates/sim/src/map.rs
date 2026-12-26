@@ -1,7 +1,8 @@
 //! Terrain maps and their RON format.
 //!
-//! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water and `=` is a
-//! bridge over water. The optional list `units` places the units that a match starts with. The optional list `roads`
+//! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water, `=` is a
+//! bridge over water and `T` is wood, which only soldiers can enter. The optional list `props` places obstacles on the
+//! ground. The optional list `units` places the units that a match starts with. The optional list `roads`
 //! describes roads, which are only for show.
 
 use std::error::Error;
@@ -24,6 +25,8 @@ pub enum Terrain {
     Rock,
     Water,
     Bridge,
+    /// Only soldiers can enter it.
+    Wood,
 }
 
 impl Terrain {
@@ -33,12 +36,13 @@ impl Terrain {
             '#' => Some(Self::Rock),
             '~' => Some(Self::Water),
             '=' => Some(Self::Bridge),
+            'T' => Some(Self::Wood),
             _ => None,
         }
     }
 
     fn is_passable(self) -> bool {
-        matches!(self, Self::Ground | Self::Bridge)
+        matches!(self, Self::Ground | Self::Bridge | Self::Wood)
     }
 }
 
@@ -87,13 +91,60 @@ pub struct Road {
     pub points: Vec<(u16, u16)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum PropKind {
+    /// A car, from north to south.
+    Wreck,
+    /// Three blocks of concrete, from west to east.
+    Barrier,
+    /// A transmitter mast.
+    Mast,
+}
+
+impl PropKind {
+    /// Number of cells from west to east and from north to south.
+    pub fn size(self) -> (u16, u16) {
+        match self {
+            Self::Wreck => (1, 2),
+            Self::Barrier => (3, 1),
+            Self::Mast => (3, 3),
+        }
+    }
+}
+
+/// An obstacle on the ground that no unit can enter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prop {
+    pub kind: PropKind,
+    /// The north-western cell.
+    pub cell: Cell,
+}
+
+impl Prop {
+    pub fn cells(self) -> impl Iterator<Item = Cell> {
+        let (width, height) = self.kind.size();
+        let Cell { x, y } = self.cell;
+        (0..height).flat_map(move |dy| {
+            (0..width).map(move |dx| Cell {
+                x: x.saturating_add(dx),
+                y: y.saturating_add(dy),
+            })
+        })
+    }
+}
+
 /// A rectangular map. Cell (0, 0) is the first character of the first row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Map {
     width: usize,
     cells: Vec<Terrain>,
-    /// Whether a vehicle has room, for each cell. Stored, because a path search asks for it thousands of times.
+    // Stored for each cell, because a path search asks for them thousands of times.
+    /// Whether a soldier can enter.
+    soldier_cells: Vec<bool>,
+    /// Whether a vehicle has room.
     vehicle_cells: Vec<bool>,
+    props: Vec<Prop>,
     start_units: Vec<StartUnit>,
     roads: Vec<Road>,
 }
@@ -104,8 +155,8 @@ impl Map {
     /// # Errors
     ///
     /// Returns a [`MapError`] if the text is not valid RON, does not describe a rectangle of known terrain with at most
-    /// [`MAX_SIDE_CELLS`] cells per side, places a unit where it cannot stand, or has a road without a course on the
-    /// map.
+    /// [`MAX_SIDE_CELLS`] cells per side, places a unit or a prop where it cannot stand, or has a road without a
+    /// course on the map.
     pub fn from_ron(text: &str) -> Result<Self, MapError> {
         let file: MapFile = ron::from_str(text).map_err(MapError::Syntax)?;
 
@@ -139,11 +190,14 @@ impl Map {
         }
         let mut map = Self {
             width,
+            soldier_cells: cells.iter().map(|terrain| terrain.is_passable()).collect(),
             cells,
             vehicle_cells: Vec::new(),
+            props: file.props,
             start_units: file.units,
             roads: file.roads,
         };
+        map.place_props()?;
         map.vehicle_cells = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
             .map(|(x, y)| map.has_room_for_vehicle(x, y))
@@ -151,6 +205,21 @@ impl Map {
         map.check_start_units()?;
         map.check_roads()?;
         Ok(map)
+    }
+
+    /// Closes the cells of the props.
+    fn place_props(&mut self) -> Result<(), MapError> {
+        for prop in &self.props {
+            for cell in prop.cells() {
+                let (x, y) = (cell.x.into(), cell.y.into());
+                let index = y * self.width + x;
+                if self.terrain(x, y) != Some(Terrain::Ground) || !self.soldier_cells[index] {
+                    return Err(MapError::PropWithoutRoom { prop: *prop });
+                }
+                self.soldier_cells[index] = false;
+            }
+        }
+        Ok(())
     }
 
     fn check_roads(&self) -> Result<(), MapError> {
@@ -178,6 +247,9 @@ impl Map {
                     cell: *cell,
                     terrain,
                 });
+            }
+            if !self.is_passable(*cell) {
+                return Err(MapError::StartOnProp { cell: *cell });
             }
             if !self.is_open_to(*unit, *cell) {
                 return Err(MapError::StartTooNarrow { cell: *cell });
@@ -228,23 +300,30 @@ impl Map {
         self.is_passable(cell) && (!kind.is_vehicle() || self.vehicle_cells[index])
     }
 
-    /// Whether the cell is on the map and neither rock nor water.
+    /// Whether the cell is on the map and soldiers can enter it.
     pub(crate) fn is_passable(&self, cell: Cell) -> bool {
-        self.terrain(cell.x.into(), cell.y.into())
-            .is_some_and(Terrain::is_passable)
+        let (x, y) = (usize::from(cell.x), usize::from(cell.y));
+        self.terrain(x, y).is_some() && self.soldier_cells[y * self.width + x]
     }
 
-    /// Vehicles are wider than a cell. They keep one cell away from rock and water, but not from the edge of the map.
+    /// Vehicles are wider than a cell. They keep one cell away from everything that is closed to them, but
+    /// not from the edge of the map.
     fn has_room_for_vehicle(&self, x: usize, y: usize) -> bool {
         (y.saturating_sub(1)..=y + 1)
             .flat_map(|y| (x.saturating_sub(1)..=x + 1).map(move |x| (x, y)))
-            .filter_map(|(x, y)| self.terrain(x, y))
-            .all(Terrain::is_passable)
+            .filter_map(|(x, y)| {
+                Some((self.terrain(x, y)?, self.soldier_cells[y * self.width + x]))
+            })
+            .all(|(terrain, is_passable)| is_passable && terrain != Terrain::Wood)
     }
 
     /// Units that a match starts with.
     pub fn start_units(&self) -> &[StartUnit] {
         &self.start_units
+    }
+
+    pub fn props(&self) -> &[Prop] {
+        &self.props
     }
 
     pub fn roads(&self) -> &[Road] {
@@ -258,6 +337,8 @@ struct MapFile {
     terrain: Vec<String>,
     #[serde(default)]
     units: Vec<StartUnit>,
+    #[serde(default)]
+    props: Vec<Prop>,
     #[serde(default)]
     roads: Vec<Road>,
 }
@@ -288,6 +369,9 @@ pub enum MapError {
         cell: Cell,
         terrain: Terrain,
     },
+    StartOnProp {
+        cell: Cell,
+    },
     StartTooNarrow {
         cell: Cell,
     },
@@ -296,6 +380,9 @@ pub enum MapError {
     },
     StartCrowded {
         cell: Cell,
+    },
+    PropWithoutRoom {
+        prop: Prop,
     },
     RoadWithoutLength {
         road: usize,
@@ -334,10 +421,13 @@ impl fmt::Display for MapError {
             Self::StartBlocked { cell, terrain } => {
                 write!(f, "the start cell {cell} is blocked: {terrain:?}")
             }
+            Self::StartOnProp { cell } => {
+                write!(f, "the start cell {cell} is blocked by a prop")
+            }
             Self::StartTooNarrow { cell } => {
                 write!(
                     f,
-                    "the start cell {cell} is too close to rock or water for a vehicle"
+                    "the start cell {cell} is too close to an obstacle for a vehicle"
                 )
             }
             Self::StartOccupied { cell } => {
@@ -345,6 +435,10 @@ impl fmt::Display for MapError {
             }
             Self::StartCrowded { cell } => {
                 write!(f, "the start cell {cell} is too close to another unit")
+            }
+            Self::PropWithoutRoom { prop } => {
+                let Prop { kind, cell } = prop;
+                write!(f, "the {kind:?} at {cell} needs free ground")
             }
             Self::RoadWithoutLength { road } => {
                 write!(
@@ -487,6 +581,84 @@ mod tests {
     }
 
     #[test]
+    fn only_soldiers_enter_woods() {
+        let map = Map::from_ron(r#"(terrain: ["....", "....", "...T"])"#).unwrap();
+        let wood = Cell { x: 3, y: 2 };
+        let beside = Cell { x: 2, y: 2 };
+
+        assert!(map.is_open_to(UnitKind::Wehrpflichtiger, wood));
+        assert!(!map.is_open_to(UnitKind::Hamster, wood));
+        assert!(!map.is_open_to(UnitKind::Hamster, beside));
+        assert!(map.is_open_to(UnitKind::Hamster, Cell { x: 1, y: 2 }));
+    }
+
+    #[test]
+    fn props_block_all_their_cells() {
+        let map = Map::from_ron(
+            r#"(
+                terrain: ["......", "......", "......", "......"],
+                props: [(kind: Wreck, cell: (0, 0)), (kind: Barrier, cell: (3, 3))],
+            )"#,
+        )
+        .unwrap();
+        let closed_to = |kind| -> Vec<_> {
+            let cells = map.cells_row_by_row();
+            cells
+                .filter(|cell| !map.is_open_to(kind, *cell))
+                .map(|cell| (cell.x, cell.y))
+                .collect()
+        };
+
+        let blocked = [(0, 0), (0, 1), (3, 3), (4, 3), (5, 3)];
+        assert_eq!(closed_to(UnitKind::Raketentrupp), blocked);
+        // Three rows of two cells around the wreck, and two rows of four cells around the barrier
+        assert_eq!(closed_to(UnitKind::Vielfrass).len(), 14);
+    }
+
+    #[test]
+    fn rejects_props_without_free_ground_and_units_on_them() {
+        let map_text = |cells: &[&str], start| {
+            let props: String = cells
+                .iter()
+                .map(|cell| format!("(kind: Barrier, cell: {cell}),"))
+                .collect();
+            format!(
+                r##"(
+                    terrain: [".......", ".....T#"],
+                    props: [{props}],
+                    units: [(side: Red, unit: Raketentrupp, cell: {start})],
+                )"##
+            )
+        };
+
+        assert!(Map::from_ron(&map_text(&["(0, 0)", "(3, 0)", "(2, 1)"], "(5, 1)")).is_ok());
+        for (cells, start, expected) in [
+            (
+                &["(5, 0)"][..],
+                "(0, 0)",
+                "the Barrier at (5, 0) needs free ground",
+            ),
+            (
+                &["(3, 1)"][..],
+                "(0, 0)",
+                "the Barrier at (3, 1) needs free ground",
+            ),
+            (
+                &["(2, 0)", "(4, 0)"][..],
+                "(0, 0)",
+                "the Barrier at (4, 0) needs free ground",
+            ),
+            (
+                &["(2, 0)"][..],
+                "(3, 0)",
+                "the start cell (3, 0) is blocked by a prop",
+            ),
+        ] {
+            assert_eq!(error_message(&map_text(cells, start)), expected);
+        }
+    }
+
+    #[test]
     fn rejects_vehicles_that_start_beside_an_obstacle() {
         let map_text = |unit| {
             format!(r##"(terrain: ["..#"], units: [(side: Red, unit: {unit}, cell: (1, 0))])"##)
@@ -495,7 +667,7 @@ mod tests {
         assert!(Map::from_ron(&map_text("Wehrpflichtiger")).is_ok());
         assert_eq!(
             error_message(&map_text("Vielfrass")),
-            "the start cell (1, 0) is too close to rock or water for a vehicle"
+            "the start cell (1, 0) is too close to an obstacle for a vehicle"
         );
     }
 
@@ -557,6 +729,34 @@ mod tests {
     }
 
     #[test]
+    fn units_reach_every_open_cell_of_manoever() {
+        let map = Map::from_ron(MANOEVER).unwrap();
+        for kind in [UnitKind::Wehrpflichtiger, UnitKind::Vielfrass] {
+            let mut unreached: Vec<_> = map
+                .cells_row_by_row()
+                .map(|cell| map.is_open_to(kind, cell))
+                .collect();
+            let mut found = vec![map.start_units()[0].cell];
+            while let Some(Cell { x, y }) = found.pop() {
+                for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+                    let (Some(x), Some(y)) = (x.checked_add_signed(dx), y.checked_add_signed(dy))
+                    else {
+                        continue;
+                    };
+                    let cell = Cell { x, y };
+                    let index = usize::from(y) * map.width() + usize::from(x);
+                    if map.is_open_to(kind, cell) && unreached[index] {
+                        unreached[index] = false;
+                        found.push(cell);
+                    }
+                }
+            }
+            let cut_off = unreached.iter().filter(|is_unreached| **is_unreached);
+            assert_eq!(cut_off.count(), 0, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn manoever_is_fair_to_both_sides() {
         let map = Map::from_ron(MANOEVER).unwrap();
         assert_eq!((map.width(), map.height()), (128, 128));
@@ -579,6 +779,18 @@ mod tests {
                 army(Side::Red).any(|red| red.unit == blue.unit && red.cell == opposite),
                 "{blue:?}"
             );
+        }
+
+        for prop in map.props() {
+            let (width, height) = prop.kind.size();
+            let opposite = Prop {
+                kind: prop.kind,
+                cell: Cell {
+                    x: 128 - prop.cell.x - width,
+                    y: 128 - prop.cell.y - height,
+                },
+            };
+            assert!(map.props().contains(&opposite), "{prop:?}");
         }
 
         for road in map.roads() {

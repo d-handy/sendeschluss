@@ -158,6 +158,16 @@ mod tests {
     }
 
     #[test]
+    fn vehicles_wait_at_the_edge_of_a_wood_and_soldiers_inside() {
+        let units = [
+            (UnitKind::Vielfrass, (1, 1)),
+            (UnitKind::Wehrpflichtiger, (1, 6)),
+        ];
+        let rows = ["......TT"; 8];
+        assert_eq!(spots(&rows, &units, 2, (7, 3)), [(4, 3), (7, 3)]);
+    }
+
+    #[test]
     fn canal_does_not_split_the_group() {
         let ground = "....................";
         let canal = "~~~~~~~~~~~~~~~~~~==";

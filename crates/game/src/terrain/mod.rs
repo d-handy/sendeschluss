@@ -5,7 +5,9 @@ mod details;
 mod ground_texture;
 mod mesh_builder;
 mod noise;
+mod props;
 mod roads;
+mod woods;
 
 use bevy::prelude::*;
 use sim::map::{Map, Terrain};
@@ -57,6 +59,8 @@ fn spawn_terrain(
     canal::add_water(&mut water, map, CANAL_DEPTH);
     canal::add_walls(&mut coloured, map, &outline, CANAL_DEPTH);
     add_rocks(&mut coloured, map);
+    woods::add_trees(&mut coloured, map);
+    props::add_props(&mut coloured, map);
     details::add_details(&mut coloured, map, &outline, &roads);
     for bridge in &bridges {
         add_bridge(&mut ground, &mut coloured, *bridge);
@@ -107,6 +111,20 @@ fn spawn_terrain(
                 },
                 Transform::from_xyz(0.0, -0.3, 0.0),
             )],
+        ));
+    }
+
+    let warning_light = meshes.add(Cuboid::new(0.22, 0.22, 0.22));
+    let warning_glow = materials.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::rgb(1.0, 0.05, 0.03) * 12.0,
+        ..default()
+    });
+    for light in props::mast_lights(map) {
+        commands.spawn((
+            Mesh3d(warning_light.clone()),
+            MeshMaterial3d(warning_glow.clone()),
+            Transform::from_translation(light),
         ));
     }
 }
