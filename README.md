@@ -45,6 +45,14 @@ cargo run -p game
 
 The first build compiles Bevy with optimisations and takes much longer than later ones. The game starts in fullscreen.
 
+A small training ground has separate areas for driving, obstacles, bridges and combat:
+
+```bash
+cargo run -p game -- truppenuebungsplatz
+```
+
+The argument is the name of a file in `assets/maps` without `.ron`.
+
 ## Controls
 
 | Input | Effect |

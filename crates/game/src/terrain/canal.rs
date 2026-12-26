@@ -165,18 +165,25 @@ mod tests {
     use super::*;
 
     const MANOEVER: &str = include_str!("../../../../assets/maps/manoever.ron");
+    const TRAINING_GROUND: &str = include_str!("../../../../assets/maps/truppenuebungsplatz.ron");
 
     #[test]
     fn outline_agrees_with_every_cell_centre() {
-        let map = Map::from_ron(MANOEVER).unwrap();
-        let outline = CanalOutline::new(&map);
+        for (name, text) in [
+            ("manoever", MANOEVER),
+            ("truppenuebungsplatz", TRAINING_GROUND),
+        ] {
+            let map = Map::from_ron(text).unwrap();
+            let outline = CanalOutline::new(&map);
 
-        for y in 0..map.height() {
-            for x in 0..map.width() {
-                let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let is_wet = outline.wetness(centre) > CanalOutline::EDGE;
-                let is_canal = matches!(map.terrain(x, y), Some(Terrain::Water | Terrain::Bridge));
-                assert_eq!(is_wet, is_canal, "cell ({x}, {y})");
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let is_wet = outline.wetness(centre) > CanalOutline::EDGE;
+                    let is_canal =
+                        matches!(map.terrain(x, y), Some(Terrain::Water | Terrain::Bridge));
+                    assert_eq!(is_wet, is_canal, "{name}, cell ({x}, {y})");
+                }
             }
         }
     }

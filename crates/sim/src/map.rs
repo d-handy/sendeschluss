@@ -465,8 +465,11 @@ impl Error for MapError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::path::distance_squared;
+    use crate::units::UnitRules;
 
     const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
+    const TRAINING_GROUND: &str = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
 
     fn error_message(text: &str) -> String {
         Map::from_ron(text).unwrap_err().to_string()
@@ -729,30 +732,66 @@ mod tests {
     }
 
     #[test]
-    fn units_reach_every_open_cell_of_manoever() {
-        let map = Map::from_ron(MANOEVER).unwrap();
-        for kind in [UnitKind::Wehrpflichtiger, UnitKind::Vielfrass] {
-            let mut unreached: Vec<_> = map
-                .cells_row_by_row()
-                .map(|cell| map.is_open_to(kind, cell))
-                .collect();
-            let mut found = vec![map.start_units()[0].cell];
-            while let Some(Cell { x, y }) = found.pop() {
-                for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
-                    let (Some(x), Some(y)) = (x.checked_add_signed(dx), y.checked_add_signed(dy))
-                    else {
-                        continue;
-                    };
-                    let cell = Cell { x, y };
-                    let index = usize::from(y) * map.width() + usize::from(x);
-                    if map.is_open_to(kind, cell) && unreached[index] {
-                        unreached[index] = false;
-                        found.push(cell);
+    fn units_reach_every_open_cell_of_the_maps() {
+        for (name, text) in [
+            ("manoever", MANOEVER),
+            ("truppenuebungsplatz", TRAINING_GROUND),
+        ] {
+            let map = Map::from_ron(text).unwrap();
+            for kind in [UnitKind::Wehrpflichtiger, UnitKind::Vielfrass] {
+                let mut unreached: Vec<_> = map
+                    .cells_row_by_row()
+                    .map(|cell| map.is_open_to(kind, cell))
+                    .collect();
+                let mut found = vec![map.start_units()[0].cell];
+                while let Some(Cell { x, y }) = found.pop() {
+                    for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+                        let (Some(x), Some(y)) =
+                            (x.checked_add_signed(dx), y.checked_add_signed(dy))
+                        else {
+                            continue;
+                        };
+                        let cell = Cell { x, y };
+                        let index = usize::from(y) * map.width() + usize::from(x);
+                        if map.is_open_to(kind, cell) && unreached[index] {
+                            unreached[index] = false;
+                            found.push(cell);
+                        }
                     }
                 }
+                let cut_off = unreached.iter().filter(|is_unreached| **is_unreached);
+                assert_eq!(cut_off.count(), 0, "{name}, {kind:?}");
             }
-            let cut_off = unreached.iter().filter(|is_unreached| **is_unreached);
-            assert_eq!(cut_off.count(), 0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn training_ground_has_every_type_and_starts_out_of_range() {
+        use UnitKind::{Hamster, Raketentrupp, Spitzmaus, Vielfrass, Wehrpflichtiger};
+
+        let map = Map::from_ron(TRAINING_GROUND).unwrap();
+        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let army = |side: Side| map.start_units().iter().filter(move |u| u.side == side);
+        let kinds = [Hamster, Wehrpflichtiger, Raketentrupp, Spitzmaus, Vielfrass];
+        for side in [Side::Blue, Side::Red] {
+            for kind in kinds {
+                assert!(army(side).any(|u| u.unit == kind), "{side:?} {kind:?}");
+            }
+        }
+
+        let longest_range = kinds
+            .into_iter()
+            .filter_map(|kind| rules.values(kind).weapon())
+            .map(|weapon| u32::from(weapon.range_metres.get()))
+            .max()
+            .unwrap();
+        // One cell more, because soldiers do not stand in the centre of their cell.
+        let safe_cells = longest_range.div_ceil(CELL_SIZE_METRES) + 1;
+        for blue in army(Side::Blue) {
+            for red in army(Side::Red) {
+                let distance_squared = distance_squared(blue.cell, red.cell);
+                assert!(distance_squared > safe_cells.pow(2), "{blue:?}, {red:?}");
+            }
         }
     }
 

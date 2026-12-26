@@ -276,6 +276,7 @@ mod tests {
     use super::*;
 
     const MANOEVER: &str = include_str!("../../../../assets/maps/manoever.ron");
+    const TRAINING_GROUND: &str = include_str!("../../../../assets/maps/truppenuebungsplatz.ron");
 
     #[test]
     fn course_leads_through_every_point() {
@@ -295,14 +296,19 @@ mod tests {
     }
 
     #[test]
-    fn roads_of_the_first_map_cross_water_only_on_bridges_and_avoid_rock() {
-        let map = Map::from_ron(MANOEVER).unwrap();
-        let roads = Roads::new(&map);
-        for y in 0..map.height() {
-            for x in 0..map.width() {
-                if matches!(map.terrain(x, y), Some(Terrain::Rock | Terrain::Water)) {
-                    let centre = Vec2::new(x as f32, y as f32) + 0.5;
-                    assert!(roads.are_clear_of(centre, 0.0), "cell ({x}, {y})");
+    fn roads_cross_water_only_on_bridges_and_avoid_rock() {
+        for (name, text) in [
+            ("manoever", MANOEVER),
+            ("truppenuebungsplatz", TRAINING_GROUND),
+        ] {
+            let map = Map::from_ron(text).unwrap();
+            let roads = Roads::new(&map);
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    if matches!(map.terrain(x, y), Some(Terrain::Rock | Terrain::Water)) {
+                        let centre = Vec2::new(x as f32, y as f32) + 0.5;
+                        assert!(roads.are_clear_of(centre, 0.0), "{name}, cell ({x}, {y})");
+                    }
                 }
             }
         }
