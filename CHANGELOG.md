@@ -39,3 +39,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The game is now set in the summer of 1990 instead of 1999 (#58).
 - The world is rendered at 960 × 540 instead of 640 × 360 pixels, with 32 instead of 16 pixels per map cell. Everything
   appears a third larger on a 1080p screen, and the view shows 30 instead of 40 cells across (#65).
+
+### Fixed
+
+- The mouse cursor stays in the window during the battle. With two monitors, it used to leave the screen edge, and the
+  camera stopped (#70).

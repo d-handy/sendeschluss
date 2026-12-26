@@ -1,7 +1,7 @@
 //! Moves the camera over the map with the arrow keys and the screen edge.
 
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::main_menu::Screen;
 use crate::pixel_view::{CAMERA_PITCH_DEGREES, PIXELS_PER_CELL, VIEW_HEIGHT, VIEW_WIDTH};
@@ -33,7 +33,8 @@ pub struct CameraPlugin {
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CameraLimits::new(self.map_size))
-            .add_systems(Update, move_camera.run_if(in_state(Screen::Battle)));
+            .add_systems(Update, move_camera.run_if(in_state(Screen::Battle)))
+            .add_systems(Update, confine_cursor);
         if let Some(cell) = self.battle_start {
             let look_at_start =
                 move |limits: Res<CameraLimits>,
@@ -104,6 +105,26 @@ impl CameraLimits {
     }
 }
 
+/// Keeps the cursor in the window during the battle. Without this, it would leave the screen edge towards a second
+/// monitor, and the camera would stop.
+fn confine_cursor(
+    screen: Res<State<Screen>>,
+    window: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
+    mut last_mode: Local<CursorGrabMode>,
+) {
+    let (window, mut cursor) = window.into_inner();
+    let mode = if *screen.get() == Screen::Battle && window.focused {
+        CursorGrabMode::Confined
+    } else {
+        CursorGrabMode::None
+    };
+    // Bevy resets the options if the system refuses. Comparing with them would try again in every picture.
+    if *last_mode != mode {
+        *last_mode = mode;
+        cursor.grab_mode = mode;
+    }
+}
+
 fn move_camera(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -150,6 +171,8 @@ fn edge_direction(cursor: Vec2, window: Vec2) -> Vec2 {
 
 #[cfg(test)]
 mod tests {
+    use bevy::state::app::StatesPlugin;
+
     use super::*;
 
     const MAP_SIZE: Vec2 = Vec2::new(128.0, 128.0);
@@ -204,6 +227,33 @@ mod tests {
                 "corner {corner} is at {position}, expected {expected}"
             );
         }
+    }
+
+    #[test]
+    fn cursor_stays_in_the_window_only_during_the_battle() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .init_state::<Screen>()
+            .add_systems(Update, confine_cursor);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let mut mode_on = |screen, focused| {
+            app.insert_resource(NextState::Pending(screen));
+            let mut entity = app.world_mut().entity_mut(window);
+            entity.get_mut::<Window>().unwrap().focused = focused;
+            app.update();
+            let options = app.world().get::<CursorOptions>(window).unwrap();
+            options.grab_mode
+        };
+
+        assert_eq!(mode_on(Screen::MainMenu, true), CursorGrabMode::None);
+        assert_eq!(mode_on(Screen::Battle, true), CursorGrabMode::Confined);
+        // Another program is in front.
+        assert_eq!(mode_on(Screen::Battle, false), CursorGrabMode::None);
+        assert_eq!(mode_on(Screen::Battle, true), CursorGrabMode::Confined);
+        assert_eq!(mode_on(Screen::MainMenu, true), CursorGrabMode::None);
     }
 
     #[test]
