@@ -39,6 +39,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   break up the open ground. Map files describe the roads in the list `roads` (#76).
 - The first map has woods, car wrecks, concrete barriers and two transmitter masts. Only soldiers can enter woods, and no
   unit can enter the other obstacles. Map files write wood as `T` and list the obstacles in `props` (#77).
+- `sim` knows health, armour and weapons of the units, and a command that lets a unit fire at an enemy in range. Damage
+  depends on the weapon and the armour of the target. All values are in `assets/rules/units.ron` (#14).
 
 ### Changed
 

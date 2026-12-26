@@ -1,8 +1,35 @@
-// Values of the unit types. A cell is 4 m wide.
+// Values of the unit types. A cell is 4 m wide, and a second has 20 steps.
 (
-    hamster: (speed_cells_per_minute: 60),
-    wehrpflichtiger: (speed_cells_per_minute: 45),
-    raketentrupp: (speed_cells_per_minute: 36),
-    spitzmaus: (speed_cells_per_minute: 180),
-    vielfrass: (speed_cells_per_minute: 75),
+    hamster: (speed_cells_per_minute: 60, health: 600, armour: Heavy, weapon: None),
+    wehrpflichtiger: (
+        speed_cells_per_minute: 45,
+        health: 60,
+        armour: Infantry,
+        weapon: Some((kind: Rifle, damage: 10, reload_steps: 12, range_metres: 20)),
+    ),
+    raketentrupp: (
+        speed_cells_per_minute: 36,
+        health: 50,
+        armour: Infantry,
+        weapon: Some((kind: Rocket, damage: 60, reload_steps: 60, range_metres: 28)),
+    ),
+    spitzmaus: (
+        speed_cells_per_minute: 180,
+        health: 160,
+        armour: Light,
+        weapon: Some((kind: MachineGun, damage: 10, reload_steps: 6, range_metres: 22)),
+    ),
+    vielfrass: (
+        speed_cells_per_minute: 75,
+        health: 420,
+        armour: Heavy,
+        weapon: Some((kind: Laser, damage: 80, reload_steps: 50, range_metres: 26)),
+    ),
+    // Share of the damage that gets through each type of armour. Fractions of a point are lost.
+    damage_percent: (
+        rifle: (infantry: 100, light: 40, heavy: 10, building: 20),
+        machine_gun: (infantry: 100, light: 50, heavy: 15, building: 25),
+        rocket: (infantry: 20, light: 100, heavy: 100, building: 75),
+        laser: (infantry: 35, light: 100, heavy: 100, building: 100),
+    ),
 )

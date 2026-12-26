@@ -4,6 +4,7 @@
 #![deny(clippy::float_arithmetic)]
 
 pub mod checksum;
+mod combat;
 mod group;
 pub mod map;
 mod occupancy;
