@@ -11,10 +11,15 @@ fights a cult that obeys a television signal.
 ## World
 
 In 1987 every television on Earth shows the same picture for eleven seconds. Afterwards glowing crystals start growing
-out of the ground. People call them *Flimmer*. They are a source of energy, and they are toxic.
+out of the ground. People call them *Flimmer*. They are a source of energy, and they are toxic. The Bundeswehr builds
+lasers with them.
 
-The game is set in Germany in 1999, as someone in 1985 might have imagined it: neon, chrome, CRT monitors, crumbling
-motorways, tower blocks and transmitter masts. All towns are fictional.
+The game is set in Germany in the summer of 1990. The Wall is open, the D-Mark has just arrived in the East, and
+reunification is being prepared. There are still two states and two armies, and no form covers any of it. Round tables
+meet everywhere. The world looks like the late 1980s: neon, chrome, CRT monitors, crumbling motorways, tower blocks and
+transmitter masts. All towns are fictional.
+
+From here history takes its own course. Reunification is postponed, because nobody considered the Flimmer in the treaty.
 
 ## Tone
 
@@ -22,7 +27,10 @@ motorways, tower blocks and transmitter masts. All towns are fictional.
 - One absurd thing per scene.
 - Tanks, lasers and explosions look cool. The bureaucracy jokes belong in the text, the unit lines and, after
   version 1, the game mechanics.
-- Real institutions are allowed. Real people and political parties are not.
+- Real institutions are allowed. Real people and political parties are not named. Only the chancellor may be
+  recognisable.
+- The jokes target authorities, never East Germans or the victims of the Wall.
+- People brought down the Wall. Neither the signal nor the Flimmer had anything to do with it.
 - No jokes at the expense of minorities.
 - No blood. Vehicles explode, infantry dissolves into TV static.
 
@@ -48,6 +56,8 @@ The player is a silent, unnamed commander. Characters look at the player and spe
 - **Oberleutnant Ramona Blitz** gives the briefings. Her look follows the C&C briefing officers: beret, fitted uniform,
   poster pose, eyes on the player. She talks with great passion about service regulations and nothing else.
 - **Stabsfeldwebel Kniffka** is the announcer. "Ihre Basis wird angegriffen. Der Vorgang wird geprüft."
+- **Der Kanzler** has no name and appears only as a massive silhouette in a cardigan, next to an aquarium. He sits out
+  every crisis, including the Flimmer. "Das warten wir erst einmal ab."
 - **Der Moderator** appears only on screens and has not aged since 1953. "Bleiben Sie dran."
 - **Schwester Stella** is a continuity announcer for the end of the world, dressed in neon and chrome.
 
@@ -55,9 +65,9 @@ Two questions are hinted at and never answered: who is sending the signal, and w
 
 ## Version 1
 
-One map, Bundeswehr against Bundeswehr, one computer opponent. The battle is a military exercise in which live
-ammunition was issued because of a clerical error. Only one officer can call it off, and he is on holiday. The player
-wins by destroying the opponent.
+One map, Bundeswehr against Bundeswehr, one computer opponent. The battle is a military exercise in the first week of
+July 1990, in which live ammunition was issued because of a clerical error. Only one officer can call it off, and he is
+at the World Cup in Italy until the final. The player wins by destroying the opponent.
 
 ### Units
 
@@ -88,8 +98,8 @@ Main menu, briefing, battle, pause menu, settings and after-action report. The
 
 ### After version 1
 
-Testbild-Orden, fog of war, campaign, defensive buildings, selling buildings, superweapons, watching replays,
-multiplayer, English translation.
+Testbild-Orden, NVA as a faction, fog of war, campaign, defensive buildings, selling buildings, superweapons, watching
+replays, multiplayer, English translation.
 
 ## Art and sound
 
