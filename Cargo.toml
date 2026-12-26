@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/game", "crates/sim"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 1
+
+# Bevy is too slow to play without optimisation, even in development builds.
+[profile.dev.package."*"]
+opt-level = 3
