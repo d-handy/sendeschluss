@@ -56,7 +56,11 @@ mod tests {
                 y: below(128) as u16,
             };
             let command = match step % 40 {
-                5 => Command::AttackMove { unit, to },
+                5 => Command::AttackMove {
+                    unit,
+                    to,
+                    group: unit,
+                },
                 15 => Command::Attack {
                     unit,
                     target: UnitId(below(UNITS) as u32),
@@ -109,6 +113,7 @@ mod tests {
                         Command::AttackMove {
                             unit,
                             to: Cell { x: 14, y: 56 },
+                            group: UnitId(1),
                         }
                     }
                 })

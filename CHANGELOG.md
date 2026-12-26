@@ -51,6 +51,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Every weapon has its own effect: pale tracers for rifles, rows of amber tracers for machine guns, rockets with a trail
   of smoke, and glowing laser beams. Destroyed vehicles explode (#17).
 - Defeated infantry dissolves into television static (#18).
+- A test skirmish between two equal armies, started with the map name `testgefecht`. Map files can plan attacks for their
+  units with the list `attacks` (#19).
+- Units that are sent on an attack move together drive as fast as the slowest of them (#19).
 
 ### Changed
 

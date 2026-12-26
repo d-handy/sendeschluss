@@ -6,7 +6,7 @@ use fixed::types::I32F32;
 
 use crate::map::{Cell, Map};
 use crate::simulation::{Position, Unit};
-use crate::units::{UnitKind, UnitRules};
+use crate::units::UnitKind;
 
 const SOLDIERS_PER_CELL: u8 = 4;
 
@@ -114,8 +114,7 @@ impl Obstacles {
         }
     }
 
-    pub fn for_unit(map: &Map, rules: &UnitRules, units: &[Unit], index: usize) -> Self {
-        let speed = |unit: &Unit| rules.values(unit.kind).speed_cells_per_step();
+    pub fn for_unit(map: &Map, units: &[Unit], index: usize) -> Self {
         let unit = &units[index];
         let mut obstacles = Self::none(map, unit.kind);
         for (i, other) in units.iter().enumerate() {
@@ -128,7 +127,7 @@ impl Obstacles {
                 obstacles.add_standing(map, other.kind, other.place.cell);
             } else if other.is_waiting() {
                 fill(&mut obstacles.waiting, map, other.place.cell, reach, space);
-            } else if unit.wants_to_overtake && speed(other) < speed(unit) {
+            } else if unit.wants_to_overtake && other.pace < unit.pace {
                 for cell in other.cells_ahead() {
                     fill(&mut obstacles.waiting, map, cell, reach, SOLDIERS_PER_CELL);
                 }
