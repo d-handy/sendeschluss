@@ -23,6 +23,10 @@ const TEAM_GLOW: f32 = 0.22;
 /// A full turn takes one second. The simulation does not know headings yet, so this is only for show.
 const TURN_PER_STEP: f32 = TAU / 20.0;
 
+/// Units appear at the average of their last poses. This rounds the bends of their paths, which only have eight
+/// directions. On screen, units are therefore about 0.2 seconds behind the simulation.
+const AVERAGED_STEPS: usize = 8;
+
 pub struct UnitsPlugin;
 
 impl Plugin for UnitsPlugin {
@@ -53,9 +57,12 @@ struct Pose {
     heading: f32,
 }
 
-/// The poses of a unit after the last two steps of the simulation.
+/// Smooths the movement of a unit in the simulation.
 #[derive(Component)]
 pub struct Motion {
+    /// Poses after the last steps of the simulation, the newest at the end.
+    steps: [Pose; AVERAGED_STEPS],
+    /// Averages after the last two steps.
     before: Pose,
     now: Pose,
     /// Heading into which the unit is turning.
@@ -66,6 +73,7 @@ impl Motion {
     fn at_rest(position: Vec2, heading: f32) -> Self {
         let pose = Pose { position, heading };
         Self {
+            steps: [pose; AVERAGED_STEPS],
             before: pose,
             now: pose,
             course: heading,
@@ -73,16 +81,19 @@ impl Motion {
     }
 
     fn step_to(&mut self, position: Vec2) {
-        let way = position - self.now.position;
+        let last = self.steps[AVERAGED_STEPS - 1];
+        let way = position - last.position;
         if way != Vec2::ZERO {
             // The map counts y to the south, angles count to the north.
             self.course = (-way.y).atan2(way.x);
         }
-        self.before = self.now;
-        self.now = Pose {
+        self.steps.rotate_left(1);
+        self.steps[AVERAGED_STEPS - 1] = Pose {
             position,
-            heading: turned_towards(self.now.heading, self.course),
+            heading: turned_towards(last.heading, self.course),
         };
+        self.before = self.now;
+        self.now = average(&self.steps);
     }
 
     /// Pose between the last two steps. `fraction` runs from 0 to 1 until the next step.
@@ -94,7 +105,15 @@ impl Motion {
     }
 }
 
-/// Turns by one step in the shorter direction. The result is not wrapped, so that it can be interpolated.
+fn average(poses: &[Pose; AVERAGED_STEPS]) -> Pose {
+    let count = AVERAGED_STEPS as f32;
+    Pose {
+        position: poses.iter().map(|pose| pose.position).sum::<Vec2>() / count,
+        heading: poses.iter().map(|pose| pose.heading).sum::<f32>() / count,
+    }
+}
+
+/// Turns by one step in the shorter direction. The result is not wrapped, so that it can be averaged.
 fn turned_towards(heading: f32, course: f32) -> f32 {
     let difference = (course - heading + PI).rem_euclid(TAU) - PI;
     heading + difference.clamp(-TURN_PER_STEP, TURN_PER_STEP)
@@ -206,16 +225,51 @@ mod tests {
     #[test]
     fn moves_evenly_from_one_step_to_the_next() {
         let mut motion = Motion::at_rest(Vec2::new(3.0, 5.0), 0.0);
-        motion.step_to(Vec2::new(3.2, 5.0));
+        for step in 1..=10 {
+            motion.step_to(Vec2::new(3.0 + 0.2 * step as f32, 5.0));
+        }
 
-        for (fraction, x) in [(0.0, 3.0), (0.25, 3.05), (0.5, 3.1), (1.0, 3.2)] {
+        // The last eight steps lead from 3.6 to 5.0, those before from 3.4 to 4.8.
+        for (fraction, x) in [(0.0, 4.1), (0.25, 4.15), (0.5, 4.2), (1.0, 4.3)] {
             let position = motion.between(fraction).position;
             assert!(position.distance(Vec2::new(x, 5.0)) < TOLERANCE);
         }
+    }
 
-        // Without further movement, the unit stands still in its last position.
-        motion.step_to(Vec2::new(3.2, 5.0));
+    #[test]
+    fn comes_to_rest_where_the_simulation_has_stopped() {
+        let goal = Vec2::new(3.2, 5.0);
+        let mut motion = Motion::at_rest(Vec2::new(3.0, 5.0), 0.0);
+        for _ in 0..=AVERAGED_STEPS {
+            motion.step_to(goal);
+        }
+
+        assert!(motion.now.position.distance(goal) < TOLERANCE);
         assert_eq!(motion.between(0.0), motion.between(1.0));
+    }
+
+    #[test]
+    fn takes_a_bend_evenly_and_without_sliding() {
+        let mut position = Vec2::ZERO;
+        let mut motion = Motion::at_rest(position, 0.0);
+        let mut last_turn = 0.0;
+        for step in 0..40 {
+            // From east to south-east, like a path from cell to cell
+            let course = if step < 20 { 0.0 } else { 45_f32.to_radians() };
+            position += Vec2::from_angle(course) * 0.1;
+            motion.step_to(position);
+
+            let turn = (motion.now.heading - motion.before.heading).to_degrees();
+            assert!((turn - last_turn).abs() < 3.0, "step {step}: {turn}°");
+            last_turn = turn;
+
+            let way = motion.now.position - motion.before.position;
+            // The map counts y to the south, angles count to the north.
+            let front = Vec2::from_angle(-motion.now.heading);
+            let slide = front.angle_to(way).to_degrees().abs();
+            assert!(slide < 6.0, "step {step}: {slide}°");
+        }
+        assert!((motion.now.heading.to_degrees() + 45.0).abs() < 0.1);
     }
 
     #[test]
