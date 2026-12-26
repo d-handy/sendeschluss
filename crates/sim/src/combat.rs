@@ -510,6 +510,7 @@ mod tests {
             simulation.advance(&[Command::AttackMove {
                 unit: UnitId(0),
                 to,
+                group: UnitId(0),
             }]);
             while simulation.units().len() == 2 {
                 assert!(simulation.step() < 500, "{kind:?}");
@@ -535,6 +536,7 @@ mod tests {
         simulation.advance(&[Command::AttackMove {
             unit: UnitId(0),
             to,
+            group: UnitId(0),
         }]);
         // 17 cells at 20 steps each
         for _ in 0..340 {
@@ -550,7 +552,11 @@ mod tests {
         for command in [
             move_to(0, (16, 2)),
             attack(0, 1),
-            Command::AttackMove { unit, to },
+            Command::AttackMove {
+                unit,
+                to,
+                group: unit,
+            },
         ] {
             let mut simulation = battle(&[
                 (Side::Blue, Spitzmaus, (2, 2)),

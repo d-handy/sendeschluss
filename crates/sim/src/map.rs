@@ -2,8 +2,8 @@
 //!
 //! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water, `=` is a
 //! bridge over water and `T` is wood, which only soldiers can enter. The optional list `props` places obstacles on the
-//! ground. The optional list `units` places the units that a match starts with. The optional list `roads`
-//! describes roads, which are only for show.
+//! ground. The optional list `units` places the units that a match starts with. The optional list `attacks` sends
+//! some of them on attack moves later in the match. The optional list `roads` describes roads, which are only for show.
 
 use std::error::Error;
 use std::fmt;
@@ -72,6 +72,17 @@ pub struct StartUnit {
     pub side: Side,
     pub unit: UnitKind,
     pub cell: Cell,
+}
+
+/// An attack move that the map plans for some of its units.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attack {
+    /// Time since the start of the match.
+    pub after_seconds: u16,
+    /// The cells on which the units start.
+    pub units: Vec<Cell>,
+    pub to: Cell,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -146,6 +157,7 @@ pub struct Map {
     vehicle_cells: Vec<bool>,
     props: Vec<Prop>,
     start_units: Vec<StartUnit>,
+    attacks: Vec<Attack>,
     roads: Vec<Road>,
 }
 
@@ -155,8 +167,8 @@ impl Map {
     /// # Errors
     ///
     /// Returns a [`MapError`] if the text is not valid RON, does not describe a rectangle of known terrain with at most
-    /// [`MAX_SIDE_CELLS`] cells per side, places a unit or a prop where it cannot stand, or has a road without a
-    /// course on the map.
+    /// [`MAX_SIDE_CELLS`] cells per side, places a unit or a prop where it cannot stand, plans an attack without
+    /// a unit or a goal on the map, or has a road without a course on the map.
     pub fn from_ron(text: &str) -> Result<Self, MapError> {
         let file: MapFile = ron::from_str(text).map_err(MapError::Syntax)?;
 
@@ -195,6 +207,7 @@ impl Map {
             vehicle_cells: Vec::new(),
             props: file.props,
             start_units: file.units,
+            attacks: file.attacks,
             roads: file.roads,
         };
         map.place_props()?;
@@ -203,6 +216,7 @@ impl Map {
             .map(|(x, y)| map.has_room_for_vehicle(x, y))
             .collect();
         map.check_start_units()?;
+        map.check_attacks()?;
         map.check_roads()?;
         Ok(map)
     }
@@ -270,6 +284,19 @@ impl Map {
         Ok(())
     }
 
+    fn check_attacks(&self) -> Result<(), MapError> {
+        for (attack, Attack { units, to, .. }) in (1..).zip(&self.attacks) {
+            let has_unit = |cell: &Cell| self.start_units.iter().any(|start| start.cell == *cell);
+            if let Some(&cell) = units.iter().find(|cell| !has_unit(cell)) {
+                return Err(MapError::AttackWithoutUnit { attack, cell });
+            }
+            if self.terrain(to.x.into(), to.y.into()).is_none() {
+                return Err(MapError::AttackOutsideMap { attack, to: *to });
+            }
+        }
+        Ok(())
+    }
+
     /// Width in cells.
     pub fn width(&self) -> usize {
         self.width
@@ -322,6 +349,10 @@ impl Map {
         &self.start_units
     }
 
+    pub fn attacks(&self) -> &[Attack] {
+        &self.attacks
+    }
+
     pub fn props(&self) -> &[Prop] {
         &self.props
     }
@@ -338,12 +369,14 @@ struct MapFile {
     #[serde(default)]
     units: Vec<StartUnit>,
     #[serde(default)]
+    attacks: Vec<Attack>,
+    #[serde(default)]
     props: Vec<Prop>,
     #[serde(default)]
     roads: Vec<Road>,
 }
 
-/// Rows, columns and roads count from 1, as in a text editor.
+/// Rows, columns, attacks and roads count from 1, as in a text editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapError {
     Syntax(SpannedError),
@@ -380,6 +413,14 @@ pub enum MapError {
     },
     StartCrowded {
         cell: Cell,
+    },
+    AttackWithoutUnit {
+        attack: usize,
+        cell: Cell,
+    },
+    AttackOutsideMap {
+        attack: usize,
+        to: Cell,
     },
     PropWithoutRoom {
         prop: Prop,
@@ -436,6 +477,12 @@ impl fmt::Display for MapError {
             Self::StartCrowded { cell } => {
                 write!(f, "the start cell {cell} is too close to another unit")
             }
+            Self::AttackWithoutUnit { attack, cell } => {
+                write!(f, "attack {attack}: no unit starts on the cell {cell}")
+            }
+            Self::AttackOutsideMap { attack, to } => {
+                write!(f, "attack {attack}: the goal {to} is outside the map")
+            }
             Self::PropWithoutRoom { prop } => {
                 let Prop { kind, cell } = prop;
                 write!(f, "the {kind:?} at {cell} needs free ground")
@@ -470,6 +517,8 @@ mod tests {
 
     const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
     const TRAINING_GROUND: &str = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
+
+    const TEST_SKIRMISH: &str = include_str!("../../../assets/maps/testgefecht.ron");
 
     fn error_message(text: &str) -> String {
         Map::from_ron(text).unwrap_err().to_string()
@@ -694,6 +743,65 @@ mod tests {
     }
 
     #[test]
+    fn rejects_attacks_without_a_unit_or_a_goal_on_the_map() {
+        let map_text = |attack| {
+            format!(
+                r#"(terrain: ["...", "..."],
+                    units: [(side: Red, unit: Wehrpflichtiger, cell: (2, 1))],
+                    attacks: [
+                        (after_seconds: 5, units: [(2, 1)], to: (0, 0)),
+                        (after_seconds: 9, {attack}),
+                    ],
+                )"#
+            )
+        };
+
+        let map = Map::from_ron(&map_text("units: [(2, 1)], to: (0, 1)")).unwrap();
+        assert_eq!(map.attacks()[1].to, Cell { x: 0, y: 1 });
+        for (attack, expected) in [
+            (
+                "units: [(2, 1), (1, 1)], to: (0, 1)",
+                "attack 2: no unit starts on the cell (1, 1)",
+            ),
+            (
+                "units: [(2, 1)], to: (0, 2)",
+                "attack 2: the goal (0, 2) is outside the map",
+            ),
+        ] {
+            assert_eq!(error_message(&map_text(attack)), expected);
+        }
+    }
+
+    #[test]
+    fn test_skirmish_is_fair_and_only_red_has_planned_attacks() {
+        let map = Map::from_ron(TEST_SKIRMISH).unwrap();
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                let opposite = map.terrain(map.width() - 1 - x, y);
+                assert_eq!(map.terrain(x, y), opposite, "cell ({x}, {y})");
+            }
+        }
+
+        let army = |side: Side| map.start_units().iter().filter(move |u| u.side == side);
+        assert_eq!(army(Side::Blue).count(), army(Side::Red).count());
+        for blue in army(Side::Blue) {
+            let opposite = Cell {
+                x: map.width() as u16 - 1 - blue.cell.x,
+                ..blue.cell
+            };
+            assert!(
+                army(Side::Red).any(|red| red.unit == blue.unit && red.cell == opposite),
+                "{blue:?}"
+            );
+        }
+
+        assert!(!map.attacks().is_empty());
+        for cell in map.attacks().iter().flat_map(|attack| &attack.units) {
+            assert!(army(Side::Red).any(|red| red.cell == *cell), "{cell}");
+        }
+    }
+
+    #[test]
     fn rejects_roads_without_a_course_on_the_map() {
         let map_text = |points| {
             format!(
@@ -736,6 +844,7 @@ mod tests {
         for (name, text) in [
             ("manoever", MANOEVER),
             ("truppenuebungsplatz", TRAINING_GROUND),
+            ("testgefecht", TEST_SKIRMISH),
         ] {
             let map = Map::from_ron(text).unwrap();
             for kind in [UnitKind::Wehrpflichtiger, UnitKind::Vielfrass] {

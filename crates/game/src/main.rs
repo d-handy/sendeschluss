@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn loads_maps_by_the_name_of_their_file() {
-        for name in [DEFAULT_MAP, "truppenuebungsplatz"] {
+        for name in [DEFAULT_MAP, "truppenuebungsplatz", "testgefecht"] {
             if let Err(error) = load_match(name) {
                 panic!("{error}");
             }

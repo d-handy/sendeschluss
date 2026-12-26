@@ -28,7 +28,7 @@ impl Plugin for BattlePlugin {
 #[derive(Resource)]
 pub struct Battle {
     simulation: Simulation,
-    /// Orders of the player since the last step.
+    /// Orders since the last step, from the player and from the map.
     orders: Vec<Command>,
 }
 
@@ -100,6 +100,7 @@ impl Battle {
     }
 
     fn advance(&mut self) {
+        self.orders.extend(self.simulation.planned_attacks());
         self.simulation.advance(&self.orders);
         self.orders.clear();
     }
@@ -142,6 +143,22 @@ mod tests {
         battle.advance();
         assert!(battle.units()[0].is_moving());
         assert!(battle.orders.is_empty());
+    }
+
+    #[test]
+    fn enemies_attack_when_the_map_plans_it() {
+        let map = Map::from_ron(include_str!("../../../assets/maps/testgefecht.ron")).unwrap();
+        let (_, rules) = first_match();
+        let first_attack = map.attacks()[0].clone();
+        let mut battle = Battle::new(map, rules);
+        let moving = |battle: &Battle| battle.units().iter().filter(|u| u.is_moving()).count();
+
+        for _ in 0..u32::from(first_attack.after_seconds) * STEPS_PER_SECOND {
+            battle.advance();
+        }
+        assert_eq!(moving(&battle), 0);
+        battle.advance();
+        assert_eq!(moving(&battle), first_attack.units.len());
     }
 
     #[test]

@@ -51,6 +51,12 @@ A small training ground has separate areas for driving, obstacles, bridges and c
 cargo run -p game -- truppenuebungsplatz
 ```
 
+In a test skirmish, two equal armies fight each other. The enemy attacks in two waves:
+
+```bash
+cargo run -p game -- testgefecht
+```
+
 The argument is the name of a file in `assets/maps` without `.ron`.
 
 ## Controls
@@ -62,7 +68,7 @@ The argument is the name of a file in `assets/maps` without `.ron`.
 | Left click, or drag a box | Select units, with Shift in addition to the others |
 | Ctrl and 1 to 9, then 1 to 9 | Store a group and select it again |
 | Right click | Send the selected units to a place, or attack an enemy |
-| A, then left click | Attack move: drive to a place and fight the enemies on the way. A right click or Esc cancels it. |
+| A, then left click | Attack move: drive to a place together, as fast as the slowest unit, and fight the enemies on the way. A right click or Esc cancels it. |
 | S | Stop the selected units |
 | F10 | Return from the battle to the menu |
 

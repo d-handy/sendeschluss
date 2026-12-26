@@ -74,6 +74,14 @@ pub(crate) enum Order {
     AttackMove { to: Cell, is_halted: bool },
 }
 
+/// Units that were sent on an attack move together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Group {
+    /// Step in which they got the order. It tells this group from earlier ones with the same first unit.
+    since: u32,
+    first: UnitId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Unit {
     pub id: UnitId,
@@ -88,6 +96,9 @@ pub struct Unit {
     /// Direction in which the unit last drove.
     pub(crate) course: Angle,
     pub(crate) order: Option<Order>,
+    group: Option<Group>,
+    /// Speed on a free road in cells per step. All units of a group drive as fast as the slowest one.
+    pub(crate) pace: I32F32,
     /// Steps until the unit may search a new path to the enemy that it follows.
     pub(crate) steps_to_chase: u32,
     /// Steps until the weapon is loaded.
@@ -135,6 +146,8 @@ impl Unit {
             turret: has_turret.then_some(course),
             course,
             order: None,
+            group: None,
+            pace: values.speed_cells_per_step(),
             steps_to_chase: 0,
             reload_steps: 0,
             place,
@@ -216,32 +229,43 @@ impl Unit {
 }
 
 /// Returns the speed of the slowest unit that blocks this cell and drives slower than the unit with this index.
-fn slower_speed_ahead(
-    units: &[Unit],
-    rules: &UnitRules,
-    index: usize,
-    cell: Cell,
-) -> Option<I32F32> {
-    let speed = |unit: &Unit| rules.values(unit.kind).speed_cells_per_step();
+fn slower_speed_ahead(units: &[Unit], index: usize, cell: Cell) -> Option<I32F32> {
     let unit = &units[index];
     units
         .iter()
-        .filter(|other| other.is_moving() && !other.is_waiting() && speed(other) < speed(unit))
+        .filter(|other| other.is_moving() && !other.is_waiting() && other.pace < unit.pace)
         .filter(|other| {
             other
                 .places()
                 .any(|place| are_close((unit.kind, cell), (other.kind, place.cell)))
         })
-        .map(speed)
+        .map(|other| other.pace)
         .min()
 }
 
+/// Lets the units of a group drive at the speed of the slowest one that is still alive and has no other order.
+fn set_paces(units: &mut [Unit], rules: &UnitRules) {
+    let speed = |unit: &Unit| rules.values(unit.kind).speed_cells_per_step();
+    let paces: Vec<_> = units
+        .iter()
+        .map(|unit| {
+            let others = units
+                .iter()
+                .filter(|other| unit.group.is_some() && other.group == unit.group);
+            others.map(speed).fold(speed(unit), I32F32::min)
+        })
+        .collect();
+    for (unit, pace) in units.iter_mut().zip(paces) {
+        unit.pace = pace;
+    }
+}
+
 /// Moves a unit along its path by one step. It enters a cell only after it has reserved a place there.
-fn drive(units: &mut [Unit], rules: &UnitRules, index: usize) {
-    let speed = rules.values(units[index].kind).speed_cells_per_step();
+fn drive(units: &mut [Unit], index: usize) {
+    let pace = units[index].pace;
     let mut distance = units[index]
         .speed_limit
-        .map_or(speed, |limit| limit.min(speed));
+        .map_or(pace, |limit| limit.min(pace));
     loop {
         if let Some(next) = units[index].next {
             // Without the rest, units would lose time at every cell.
@@ -260,7 +284,7 @@ fn drive(units: &mut [Unit], rules: &UnitRules, index: usize) {
             return;
         };
         let Some(place) = free_place(units, index, cell) else {
-            let limit = slower_speed_ahead(units, rules, index, cell);
+            let limit = slower_speed_ahead(units, index, cell);
             let unit = &mut units[index];
             unit.speed_limit = limit;
             unit.waited_steps += 1;
@@ -269,7 +293,7 @@ fn drive(units: &mut [Unit], rules: &UnitRules, index: usize) {
         // Looking one cell further lets the unit slow down before it would have to stop.
         let limit = match units[index].path.get(1) {
             Some(&cell) if free_place(units, index, cell).is_none() => {
-                slower_speed_ahead(units, rules, index, cell)
+                slower_speed_ahead(units, index, cell)
             }
             _ => None,
         };
@@ -298,9 +322,13 @@ pub enum Command {
         target: UnitId,
     },
     /// The unit drives to the cell, but halts and fires as long as enemies are in range. Unarmed units just drive.
+    ///
+    /// Units that get this command in the same step with the same `group` stay together: they drive as fast as the
+    /// slowest of them. `group` is the first unit of the group.
     AttackMove {
         unit: UnitId,
         to: Cell,
+        group: UnitId,
     },
     /// The unit forgets its orders and halts in the next cell. It still fires at enemies in range.
     Stop {
@@ -365,6 +393,7 @@ impl Simulation {
             &self.rules,
             &mut self.state.path_requests,
         );
+        set_paces(&mut self.state.units, &self.rules);
         self.search_paths();
         for index in 0..self.state.units.len() {
             let unit = &mut self.state.units[index];
@@ -377,7 +406,7 @@ impl Simulation {
                     self.state.path_requests.push_back(unit.id);
                 }
             }
-            drive(&mut self.state.units, &self.rules, index);
+            drive(&mut self.state.units, index);
             let unit = &mut self.state.units[index];
             if unit.waited_steps >= WAITING_STEPS && !unit.awaits_path {
                 unit.awaits_path = true;
@@ -397,18 +426,41 @@ impl Simulation {
             .collect()
     }
 
-    /// Like [`Simulation::group_move`], but the units attack the enemies on their way.
+    /// Like [`Simulation::group_move`], but the units stay together and attack the enemies on their way.
     pub fn group_attack_move(&self, units: &[UnitId], to: Cell) -> Vec<Command> {
-        group::spread(&self.map, &self.state.units, units, to)
+        let spots = group::spread(&self.map, &self.state.units, units, to);
+        let Some(&(group, _)) = spots.first() else {
+            return Vec::new();
+        };
+        spots
             .into_iter()
-            .map(|(unit, to)| Command::AttackMove { unit, to })
+            .map(|(unit, to)| Command::AttackMove { unit, to, group })
+            .collect()
+    }
+
+    /// Commands for the attacks that the map plans for the next step.
+    pub fn planned_attacks(&self) -> Vec<Command> {
+        self.map
+            .attacks()
+            .iter()
+            .filter(|attack| u32::from(attack.after_seconds) * STEPS_PER_SECOND == self.state.step)
+            .flat_map(|attack| {
+                // Like in `new`, the number of a unit is its place in the map file.
+                let units: Vec<_> = (0..)
+                    .map(UnitId)
+                    .zip(self.map.start_units())
+                    .filter(|(_, start)| attack.units.contains(&start.cell))
+                    .map(|(id, _)| id)
+                    .collect();
+                self.group_attack_move(&units, attack.to)
+            })
             .collect()
     }
 
     /// Ignores commands to units that no longer exist, because a unit can die between the click and this step.
     fn apply(&mut self, command: Command) {
         match command {
-            Command::Move { unit, to } | Command::AttackMove { unit, to } => {
+            Command::Move { unit, to } | Command::AttackMove { unit, to, .. } => {
                 if self.map.terrain(to.x.into(), to.y.into()).is_none() {
                     return;
                 }
@@ -416,8 +468,14 @@ impl Simulation {
                     return;
                 };
                 let is_armed = self.rules.values(unit.kind).weapon().is_some();
-                let is_attack = matches!(command, Command::AttackMove { .. });
-                unit.order = (is_attack && is_armed).then_some(Order::AttackMove {
+                unit.group = match command {
+                    Command::AttackMove { group, .. } => Some(Group {
+                        since: self.state.step,
+                        first: group,
+                    }),
+                    _ => None,
+                };
+                unit.order = (unit.group.is_some() && is_armed).then_some(Order::AttackMove {
                     to,
                     is_halted: false,
                 });
@@ -436,11 +494,13 @@ impl Simulation {
                     return;
                 }
                 unit.order = Some(Order::Attack(target));
+                unit.group = None;
                 unit.steps_to_chase = 0;
             }
             Command::Stop { unit } => {
                 if let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) {
                     unit.order = None;
+                    unit.group = None;
                     unit.stop();
                 }
             }
@@ -456,7 +516,7 @@ impl Simulation {
             let Some(index) = units.iter().position(|unit| unit.id == id) else {
                 continue;
             };
-            let obstacles = Obstacles::for_unit(&self.map, &self.rules, units, index);
+            let obstacles = Obstacles::for_unit(&self.map, units, index);
             let unit = &mut units[index];
             unit.awaits_path = false;
             unit.wants_to_overtake = false;
@@ -667,6 +727,106 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn map_sends_its_units_on_an_attack_move_at_the_planned_time() {
+        let map = Map::from_ron(
+            r#"(
+                terrain: ["..............", "..............", ".............."],
+                units: [
+                    (side: Blue, unit: Wehrpflichtiger, cell: (1, 1)),
+                    (side: Red, unit: Wehrpflichtiger, cell: (12, 0)),
+                    (side: Red, unit: Wehrpflichtiger, cell: (12, 2)),
+                ],
+                attacks: [(after_seconds: 2, units: [(12, 2)], to: (9, 2))],
+            )"#,
+        )
+        .unwrap();
+        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let mut simulation = Simulation::new(map, rules, 1);
+        let attack = Command::AttackMove {
+            unit: UnitId(2),
+            to: Cell { x: 9, y: 2 },
+            group: UnitId(2),
+        };
+        for step in 0..60 {
+            let expected = if step == 40 { vec![attack] } else { Vec::new() };
+            assert_eq!(simulation.planned_attacks(), expected, "step {step}");
+            simulation.advance(&[]);
+        }
+    }
+
+    /// A fast unit and a Raketentrupp that drive to the east on rows of their own.
+    fn pair(fast: UnitKind) -> Simulation {
+        let row = ".".repeat(40);
+        let units = [(fast, (1, 1)), (UnitKind::Raketentrupp, (1, 4))];
+        simulation_with(&[row.as_str(); 6], &units)
+    }
+
+    fn attack_together() -> [Command; 2] {
+        [(0, 1), (1, 4)].map(|(unit, y)| Command::AttackMove {
+            unit: UnitId(unit),
+            to: Cell { x: 30, y },
+            group: UnitId(0),
+        })
+    }
+
+    #[test]
+    fn group_stays_together_only_on_an_attack_move() {
+        for fast in [UnitKind::Spitzmaus, UnitKind::Hamster] {
+            let lead_after_200_steps = |commands: [Command; 2]| {
+                let mut simulation = pair(fast);
+                simulation.advance(&commands);
+                for _ in 1..200 {
+                    simulation.advance(&[]);
+                }
+                let [fast, slow] = [0, 1].map(|i| simulation.units()[i].position.x);
+                // The Raketentrupp drives six cells in this time.
+                assert!(slow > 5, "{slow}");
+                fast - slow
+            };
+            let moves = [order(0, (30, 1)), order(1, (30, 4))];
+            assert!(lead_after_200_steps(attack_together()) < 1, "{fast:?}");
+            assert!(lead_after_200_steps(moves) > 3, "{fast:?}");
+        }
+    }
+
+    #[test]
+    fn group_drives_faster_without_its_slowest_unit() {
+        let leave: [fn(&mut Simulation); 3] = [
+            |simulation| simulation.advance(&[Command::Stop { unit: UnitId(1) }]),
+            |simulation| simulation.advance(&[order(1, (1, 4))]),
+            |simulation| simulation.state.units.truncate(1),
+        ];
+        let driven_in_40_steps = |simulation: &mut Simulation| {
+            let before = simulation.units()[0].position.x;
+            for _ in 0..40 {
+                simulation.advance(&[]);
+            }
+            simulation.units()[0].position.x - before
+        };
+        for (case, leave) in leave.into_iter().enumerate() {
+            let mut simulation = pair(UnitKind::Spitzmaus);
+            simulation.advance(&attack_together());
+            assert!(driven_in_40_steps(&mut simulation) < 2, "case {case}");
+            leave(&mut simulation);
+            assert!(driven_in_40_steps(&mut simulation) > 5, "case {case}");
+        }
+    }
+
+    #[test]
+    fn units_that_are_sent_together_form_one_group() {
+        let simulation = pair(UnitKind::Spitzmaus);
+        let commands = simulation.group_attack_move(&[UnitId(0), UnitId(1)], Cell { x: 30, y: 1 });
+        assert_eq!(commands.len(), 2);
+        for command in commands {
+            assert!(
+                matches!(command, Command::AttackMove { group, .. } if group == UnitId(0)),
+                "{command:?}"
+            );
+        }
+        assert!(simulation.group_attack_move(&[], START).is_empty());
     }
 
     fn simulation_with(rows: &[&str], units: &[(UnitKind, (u16, u16))]) -> Simulation {
