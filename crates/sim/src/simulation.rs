@@ -12,7 +12,7 @@ use crate::map::{Cell, Map, StartUnit};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::find_path;
 use crate::random::Random;
-use crate::units::{Side, UnitKind, UnitRules};
+use crate::units::{Side, UnitKind, UnitRules, WeaponKind};
 
 pub const STEPS_PER_SECOND: u32 = 20;
 
@@ -308,6 +308,14 @@ pub enum Command {
     },
 }
 
+/// A shot that has hit its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shot {
+    pub shooter: UnitId,
+    pub target: UnitId,
+    pub weapon: WeaponKind,
+}
+
 /// Everything that changes during a match. The checksum covers all of it.
 #[derive(Clone, Debug, Hash)]
 struct State {
@@ -323,6 +331,8 @@ pub struct Simulation {
     map: Map,
     rules: UnitRules,
     state: State,
+    /// Only for the display. They do not change the match, so they are not part of the state.
+    shots: Vec<Shot>,
 }
 
 impl Simulation {
@@ -341,6 +351,7 @@ impl Simulation {
                 units,
                 path_requests: VecDeque::new(),
             },
+            shots: Vec::new(),
         }
     }
 
@@ -374,7 +385,7 @@ impl Simulation {
                 self.state.path_requests.push_back(unit.id);
             }
         }
-        fight(&mut self.state.units, &self.rules);
+        self.shots = fight(&mut self.state.units, &self.rules);
         self.state.step += 1;
     }
 
@@ -473,6 +484,11 @@ impl Simulation {
 
     pub fn units(&self) -> &[Unit] {
         &self.state.units
+    }
+
+    /// Shots of the last step. Units that they have destroyed no longer exist.
+    pub fn shots(&self) -> &[Shot] {
+        &self.shots
     }
 
     /// Checksum of everything that changes during a match. The map and the unit rules are not part of it.

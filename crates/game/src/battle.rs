@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use sim::map::{Cell, Map};
-use sim::simulation::{Command, STEPS_PER_SECOND, Simulation, Unit, UnitId};
+use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Unit, UnitId};
 use sim::units::{Side, UnitRules};
 
 use crate::main_menu::Screen;
@@ -42,6 +42,11 @@ impl Battle {
 
     pub fn units(&self) -> &[Unit] {
         self.simulation.units()
+    }
+
+    /// Shots of the last step.
+    pub fn shots(&self) -> &[Shot] {
+        self.simulation.shots()
     }
 
     /// The cell at this point of the map, in cells, or `None` beyond the edge of the map.

@@ -7,7 +7,7 @@ use fixed::types::I32F32;
 
 use crate::angle::Angle;
 use crate::map::CELL_SIZE_METRES;
-use crate::simulation::{Order, Position, STEPS_PER_SECOND, Unit, UnitId, length};
+use crate::simulation::{Order, Position, STEPS_PER_SECOND, Shot, Unit, UnitId, length};
 use crate::units::{UnitRules, Weapon};
 
 /// Shortest time between two path searches of a unit that follows an enemy.
@@ -79,10 +79,12 @@ fn chase(
     }
 }
 
-/// Lets every unit aim, and fire if its weapon is loaded and points at a target in range. Removes destroyed units.
+/// Lets every unit aim, and fire if its weapon is loaded and points at a target in range. Removes destroyed units
+/// and returns the shots.
 ///
 /// All shots of a step hit at the same time. Otherwise, the order of the units would decide a duel.
-pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) {
+pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
+    let mut shots = Vec::new();
     let mut damage = vec![0; units.len()];
     for index in 0..units.len() {
         let unit = &units[index];
@@ -106,6 +108,11 @@ pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) {
         });
         if let Some((target_index, target)) = hit {
             damage[target_index] += rules.damage(weapon, rules.values(target.kind).armour());
+            shots.push(Shot {
+                shooter: unit.id,
+                target: target.id,
+                weapon: weapon.kind,
+            });
         }
         let reload_steps = if hit.is_some() {
             weapon.reload_steps.get()
@@ -123,6 +130,7 @@ pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) {
         unit.health = unit.health.saturating_sub(damage);
     }
     units.retain(|unit| unit.health > 0);
+    shots
 }
 
 /// Returns the index of the enemy at which the unit aims. It keeps its target as long as that is in range.
@@ -178,7 +186,7 @@ mod tests {
     use super::*;
     use crate::map::{Cell, Map};
     use crate::simulation::{Command, Simulation};
-    use crate::units::{Armour, Side, UnitKind};
+    use crate::units::{Armour, Side, UnitKind, WeaponKind};
 
     use UnitKind::{Hamster, Raketentrupp, Spitzmaus, Vielfrass, Wehrpflichtiger};
 
@@ -411,6 +419,29 @@ mod tests {
         let unit = &simulation.units()[0];
         assert_eq!((unit.id, unit.order), (UnitId(0), None));
         assert!(!unit.is_moving());
+    }
+
+    #[test]
+    fn simulation_reports_the_shots_of_the_last_step() {
+        let mut simulation = battle(&[
+            (Side::Blue, Raketentrupp, (2, 2)),
+            (Side::Red, Hamster, (5, 2)),
+        ]);
+        let shot = Shot {
+            shooter: UnitId(0),
+            target: UnitId(1),
+            weapon: WeaponKind::Rocket,
+        };
+        // The weapon needs 60 steps to reload.
+        for step in 0..=60 {
+            simulation.advance(&[]);
+            let expected = if step % 60 == 0 {
+                std::slice::from_ref(&shot)
+            } else {
+                &[]
+            };
+            assert_eq!(simulation.shots(), expected, "step {step}");
+        }
     }
 
     #[test]

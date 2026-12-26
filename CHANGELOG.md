@@ -48,6 +48,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   it fires, also while the tank drives. Destroyed units disappear (#15).
 - A right click on an enemy attacks it. After the key A, a left click sends the selected units on an attack move: they
   halt and fire as long as enemies are in range. S stops them. Damaged and selected units show a health bar (#16).
+- Every weapon has its own effect: pale tracers for rifles, rows of amber tracers for machine guns, rockets with a trail
+  of smoke, and glowing laser beams. Destroyed vehicles explode (#17).
+- Defeated infantry dissolves into television static (#18).
 
 ### Changed
 

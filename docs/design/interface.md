@@ -28,8 +28,8 @@ chrome edges, neon tubes and CRT monitors. Forms on file paper appear outside th
    `tools/palette/palette.py` chooses the colours from the scenes at all four times of day.
 4. Scale 2× without smoothing.
 
-Only Flimmer, lasers, lamps, windows and team plates emit light and receive bloom. Infantry dissolves into
-TV static with one interference line. There is no blood.
+Only Flimmer, lasers, explosions, lamps, windows and team plates emit light and receive bloom. Infantry dissolves
+into TV static with one interference line. There is no blood.
 
 ## Colours
 
