@@ -1,9 +1,11 @@
 //! Builds the visible terrain from the map.
 
 mod canal;
+mod details;
 mod ground_texture;
 mod mesh_builder;
 mod noise;
+mod roads;
 
 use bevy::prelude::*;
 use sim::map::{Map, Terrain};
@@ -11,6 +13,7 @@ use sim::map::{Map, Terrain};
 use self::canal::CanalOutline;
 use self::mesh_builder::MeshBuilder;
 use self::noise::cell_noise;
+use self::roads::Roads;
 use crate::outline::{DarkOutline, OutlinedMaterial};
 
 const CANAL_DEPTH: f32 = 0.75;
@@ -45,6 +48,7 @@ fn spawn_terrain(
     let map = &map.0;
     let outline = CanalOutline::new(map);
     let bridges = find_bridges(map);
+    let roads = Roads::new(map);
 
     let mut ground = MeshBuilder::new(map);
     let mut water = MeshBuilder::new(map);
@@ -53,6 +57,7 @@ fn spawn_terrain(
     canal::add_water(&mut water, map, CANAL_DEPTH);
     canal::add_walls(&mut coloured, map, &outline, CANAL_DEPTH);
     add_rocks(&mut coloured, map);
+    details::add_details(&mut coloured, map, &outline, &roads);
     for bridge in &bridges {
         add_bridge(&mut ground, &mut coloured, *bridge);
     }
@@ -62,7 +67,7 @@ fn spawn_terrain(
         reflectance: 0.0,
         ..default()
     };
-    let ground_texture = ground_texture::paint_ground(map, &outline, &bridges);
+    let ground_texture = ground_texture::paint_ground(map, &outline, &bridges, &roads);
     let water_texture = ground_texture::paint_water(map);
     for (mesh, texture) in [(ground, ground_texture), (water, water_texture)] {
         commands.spawn((
@@ -192,6 +197,16 @@ fn lamp_positions(bridge: Rect) -> [Vec3; 4] {
         (max.x, max.y),
     ]
     .map(|(x, z)| Vec3::new(x, LAMP_HEIGHT, z))
+}
+
+/// Share of rock in the 3 × 3 cells around a point.
+fn rock_share(map: &Map, point: Vec2) -> f32 {
+    let (x, y) = (point.x as usize, point.y as usize);
+    let rocks = (y.saturating_sub(1)..=y + 1)
+        .flat_map(|y| (x.saturating_sub(1)..=x + 1).map(move |x| (x, y)))
+        .filter(|&(x, y)| map.terrain(x, y) == Some(Terrain::Rock))
+        .count();
+    rocks as f32 / 9.0
 }
 
 fn add_rocks(mesh: &mut MeshBuilder, map: &Map) {

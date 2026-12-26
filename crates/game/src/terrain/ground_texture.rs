@@ -4,11 +4,13 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::map::{Map, Terrain};
+use sim::map::Map;
 
 use super::canal::CanalOutline;
-use super::deck;
+use super::details::is_blade;
 use super::noise::{cell_noise, smooth_noise};
+use super::roads::Roads;
+use super::{deck, rock_share};
 use crate::pixel_view::{CAMERA_PITCH_DEGREES, PIXELS_PER_CELL};
 
 /// Wetness at which the concrete edge along the canal begins.
@@ -16,12 +18,16 @@ const COPING_START: f32 = 0.3;
 
 // The colours and patterns follow `tools/placeholders/scene.py`. All colours are sRGB.
 
-pub fn paint_ground(map: &Map, outline: &CanalOutline, bridges: &[Rect]) -> Image {
+pub fn paint_ground(map: &Map, outline: &CanalOutline, bridges: &[Rect], roads: &Roads) -> Image {
     paint(map, |point, grain| {
         if let Some(bridge) = bridges.iter().find(|b| deck(**b).contains(point)) {
-            road(point, *bridge)
+            roads.colour_on_bridge(point, *bridge)
         } else if outline.wetness(point) > COPING_START {
             coping(point)
+        } else if let Some(colour) = roads.colour_at(point, grain) {
+            colour
+        } else if is_blade(point) {
+            Vec3::new(0.42, 0.45, 0.25)
         } else {
             grass(point, grain).lerp(Vec3::new(0.33, 0.31, 0.27), 0.5 * rock_share(map, point))
         }
@@ -97,28 +103,4 @@ fn water(point: Vec2) -> Vec3 {
 fn coping(point: Vec2) -> Vec3 {
     let joint = point.x.rem_euclid(2.0) < 0.08;
     Vec3::new(0.52, 0.53, 0.52) * if joint { 0.75 } else { 1.0 }
-}
-
-fn road(point: Vec2, bridge: Rect) -> Vec3 {
-    let from_centre = (point.x - bridge.center().x).abs();
-    let is_centre_line = from_centre < 0.12;
-    let is_lane_dash =
-        (from_centre - bridge.width() / 4.0).abs() < 0.07 && point.y.rem_euclid(2.6) < 1.4;
-    let colour = if is_centre_line || is_lane_dash {
-        Vec3::new(0.74, 0.74, 0.70)
-    } else {
-        Vec3::new(0.21, 0.22, 0.25) * (0.88 + 0.26 * smooth_noise(point.x * 2.6, point.y * 2.6, 3))
-    };
-    let joint = point.y.rem_euclid(3.0) < 0.1;
-    colour * if joint { 0.6 } else { 1.0 }
-}
-
-/// Share of rock in the 3 × 3 cells around a point.
-fn rock_share(map: &Map, point: Vec2) -> f32 {
-    let (x, y) = (point.x as usize, point.y as usize);
-    let rocks = (y.saturating_sub(1)..=y + 1)
-        .flat_map(|y| (x.saturating_sub(1)..=x + 1).map(move |x| (x, y)))
-        .filter(|&(x, y)| map.terrain(x, y) == Some(Terrain::Rock))
-        .count();
-    rocks as f32 / 9.0
 }

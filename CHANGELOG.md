@@ -35,6 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The player can select units with a click or by dragging a box, add and remove units with Shift, and store groups with
   Ctrl and the keys 1 to 9. A right click sends the selected units to a place, where each one gets a cell of its own
   (#13).
+- Two motorways cross the bridges of the first map, and tracks connect them. Stones, bushes, grass and reflector posts
+  break up the open ground. Map files describe the roads in the list `roads` (#76).
 
 ### Changed
 
