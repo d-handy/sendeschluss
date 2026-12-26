@@ -57,6 +57,17 @@ pub struct Weapon {
     damage: NonZeroU16,
     pub(crate) reload_steps: NonZeroU16,
     pub(crate) range_metres: NonZeroU16,
+    /// `None` if the weapon has no turret.
+    turret_degrees_per_second: Option<NonZeroU16>,
+}
+
+impl Weapon {
+    /// Largest turn of the turret in one step, in the unit of [`Angle`](crate::angle::Angle).
+    pub(crate) fn turret_turn_per_step(&self) -> Option<i32> {
+        let degrees = i64::from(self.turret_degrees_per_second?.get());
+        // At most 596,000, so it fits.
+        Some((degrees * 0x1_0000 / (360 * i64::from(STEPS_PER_SECOND))) as i32)
+    }
 }
 
 /// Share of the damage that gets through each type of armour.
@@ -212,6 +223,7 @@ mod tests {
                 damage: NonZeroU16::new(damage).unwrap(),
                 reload_steps: NonZeroU16::MIN,
                 range_metres: NonZeroU16::MIN,
+                turret_degrees_per_second: None,
             };
             [Infantry, Light, Heavy, Building].map(|armour| rules.damage(&weapon, armour))
         };

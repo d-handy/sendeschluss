@@ -38,6 +38,7 @@ mod tests {
     use crate::units::UnitRules;
 
     const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
+    const TRAINING_GROUND: &str = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
     const UNIT_RULES: &str = include_str!("../../../assets/rules/units.ron");
     const STEPS: u32 = 1000;
     /// Number of units that `manoever.ron` places.
@@ -87,6 +88,33 @@ mod tests {
     #[test]
     fn same_commands_give_the_same_checksum_after_every_step() {
         assert_eq!(checksums(&example()), checksums(&example()));
+    }
+
+    #[test]
+    fn same_battle_gives_the_same_checksum_after_every_step() {
+        let fight = || {
+            let map = Map::from_ron(TRAINING_GROUND).unwrap();
+            let rules = UnitRules::from_ron(UNIT_RULES).unwrap();
+            let mut simulation = Simulation::new(map, rules, 1990);
+            let count = simulation.units().len();
+            // Each of the ten own units attacks one of the five targets on the firing range.
+            let commands: Vec<_> = (0..10)
+                .map(|unit| Command::Attack {
+                    unit: UnitId(unit),
+                    target: UnitId(10 + unit % 5),
+                })
+                .collect();
+            simulation.advance(&commands);
+            let checksums: Vec<_> = (1..STEPS)
+                .map(|_| {
+                    simulation.advance(&[]);
+                    simulation.checksum()
+                })
+                .collect();
+            assert!(simulation.units().len() < count);
+            checksums
+        };
+        assert_eq!(fight(), fight());
     }
 
     #[test]

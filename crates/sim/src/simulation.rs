@@ -4,8 +4,9 @@ use std::collections::VecDeque;
 
 use fixed::types::I32F32;
 
+use crate::angle::Angle;
 use crate::checksum::checksum;
-use crate::combat::fight;
+use crate::combat::{chase, fight};
 use crate::group;
 use crate::map::{Cell, Map, StartUnit};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
@@ -71,8 +72,16 @@ pub struct Unit {
     pub kind: UnitKind,
     pub position: Position,
     pub health: u32,
-    /// Enemy at which the unit fires.
-    pub(crate) target: Option<UnitId>,
+    /// Enemy at which the unit aims.
+    pub target: Option<UnitId>,
+    /// Direction of the turret, or `None` if the unit has none.
+    pub turret: Option<Angle>,
+    /// Direction in which the unit last drove.
+    pub(crate) course: Angle,
+    /// Enemy that the unit has been ordered to destroy.
+    pub(crate) attack_order: Option<UnitId>,
+    /// Steps until the unit may search a new path to the enemy that it follows.
+    pub(crate) steps_to_chase: u32,
     /// Steps until the weapon is loaded.
     pub(crate) reload_steps: u16,
     /// Place where the unit stands, or that it is leaving.
@@ -81,7 +90,7 @@ pub struct Unit {
     next: Option<Place>,
     /// Cells that the unit still has to pass after `next`.
     path: VecDeque<Cell>,
-    goal: Option<Cell>,
+    pub(crate) goal: Option<Cell>,
     /// Whether the unit is in the queue for a path search.
     awaits_path: bool,
     /// Steps since the unit was stopped by others.
@@ -99,13 +108,26 @@ pub struct Unit {
 impl Unit {
     fn new(id: UnitId, start: &StartUnit, rules: &UnitRules) -> Self {
         let place = Place::at_start(start.unit, start.cell);
+        let values = rules.values(start.unit);
+        // The sides start opposite each other.
+        let course = match start.side {
+            Side::Blue => Angle::EAST,
+            Side::Red => Angle::WEST,
+        };
+        let has_turret = values
+            .weapon()
+            .is_some_and(|weapon| weapon.turret_turn_per_step().is_some());
         Self {
             id,
             side: start.side,
             kind: start.unit,
             position: place.position(),
-            health: rules.values(start.unit).health(),
+            health: values.health(),
             target: None,
+            turret: has_turret.then_some(course),
+            course,
+            attack_order: None,
+            steps_to_chase: 0,
             reload_steps: 0,
             place,
             next: None,
@@ -126,7 +148,7 @@ impl Unit {
     }
 
     /// Forgets the path. A moving unit still drives to its reserved place, because it cannot stand between two cells.
-    fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.path.clear();
         self.goal = self.next.map(|place| place.cell);
         self.waited_steps = 0;
@@ -134,6 +156,16 @@ impl Unit {
         self.speed_limit = None;
         self.following_steps = 0;
         self.wants_to_overtake = false;
+    }
+
+    /// Sends the unit to this cell as soon as its path has been searched.
+    pub(crate) fn head_for(&mut self, goal: Cell, path_requests: &mut VecDeque<UnitId>) {
+        self.goal = Some(goal);
+        self.futile_searches = 0;
+        if !self.awaits_path {
+            self.awaits_path = true;
+            path_requests.push_back(self.id);
+        }
     }
 
     /// Whether other units block the way.
@@ -162,6 +194,7 @@ impl Unit {
         let target = next.position();
         let (dx, dy) = (target.x - self.position.x, target.y - self.position.y);
         let to_target = length(dx, dy);
+        self.course = Angle::between(self.position, target).unwrap_or(self.course);
         if to_target > distance {
             self.position.x += dx * distance / to_target;
             self.position.y += dy * distance / to_target;
@@ -251,7 +284,7 @@ pub enum Command {
         unit: UnitId,
         to: Cell,
     },
-    /// Stops the unit. It fires as long as the target is in range, but it does not follow it.
+    /// The unit follows the target until it is in range, and fires until the target is destroyed.
     Attack {
         unit: UnitId,
         target: UnitId,
@@ -299,6 +332,11 @@ impl Simulation {
         for command in commands {
             self.apply(*command);
         }
+        chase(
+            &mut self.state.units,
+            &self.rules,
+            &mut self.state.path_requests,
+        );
         self.search_paths();
         for index in 0..self.state.units.len() {
             let unit = &mut self.state.units[index];
@@ -341,13 +379,8 @@ impl Simulation {
                 let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) else {
                     return;
                 };
-                unit.target = None;
-                unit.goal = Some(to);
-                unit.futile_searches = 0;
-                if !unit.awaits_path {
-                    unit.awaits_path = true;
-                    self.state.path_requests.push_back(unit.id);
-                }
+                unit.attack_order = None;
+                unit.head_for(to, &mut self.state.path_requests);
             }
             Command::Attack { unit, target } => {
                 let units = &mut self.state.units;
@@ -361,8 +394,8 @@ impl Simulation {
                 if unit.side == target_side || self.rules.values(unit.kind).weapon().is_none() {
                     return;
                 }
-                unit.stop();
-                unit.target = Some(target);
+                unit.attack_order = Some(target);
+                unit.steps_to_chase = 0;
             }
         }
     }
