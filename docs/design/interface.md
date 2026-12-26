@@ -54,7 +54,7 @@ TV static with one interference line. There is no blood.
 | VT323 | Everything a monitor says: numbers, messages, unit lines |
 | Courier Prime | Forms: briefing and after-action report |
 
-The fonts come from Google Fonts. Their licences still have to be checked and recorded in the asset list.
+The fonts come from Google Fonts. The [asset list](asset-list.md) records their licences.
 
 ## Battle HUD
 

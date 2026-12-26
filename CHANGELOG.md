@@ -15,3 +15,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `game` renders the map at 640 × 360 pixels, scaled up by whole factors, with dusk light, shadows and glowing lamps.
   Rock forms connected massifs, and water runs in concrete canals (#5).
 - Maps can contain bridges, written as `=`. `manoever.ron` has two (#5).
+- `game` starts in fullscreen with the main menu. F10 leads from the battle back to the menu (#36).

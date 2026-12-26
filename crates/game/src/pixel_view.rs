@@ -20,6 +20,9 @@ const FOCUS: Vec3 = Vec3::new(37.0, 0.0, 47.8);
 const CAMERA_DISTANCE: f32 = 40.0;
 const CAMERA_FAR: f32 = 80.0;
 
+/// Window size for which the interface is designed.
+const INTERFACE_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
+
 pub struct PixelViewPlugin;
 
 impl Plugin for PixelViewPlugin {
@@ -105,13 +108,22 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 fn fit_view_to_window(
     window: Single<Ref<Window>, With<PrimaryWindow>>,
     mut view: Single<&mut Node, With<PixelView>>,
+    mut ui_scale: ResMut<UiScale>,
 ) {
     if !window.is_changed() {
         return;
     }
-    let scale = integer_scale(window.physical_size());
-    view.width = px((VIEW_WIDTH * scale) as f32 / window.scale_factor());
-    view.height = px((VIEW_HEIGHT * scale) as f32 / window.scale_factor());
+    let window_pixels = window.physical_size();
+    if window_pixels.min_element() == 0 {
+        return;
+    }
+    let pixels_per_unit = (window_pixels.as_vec2() / INTERFACE_SIZE).min_element();
+    ui_scale.0 = pixels_per_unit / window.scale_factor();
+
+    // The world keeps whole factors, whatever the scale of the interface.
+    let scale = integer_scale(window_pixels);
+    view.width = px((VIEW_WIDTH * scale) as f32 / pixels_per_unit);
+    view.height = px((VIEW_HEIGHT * scale) as f32 / pixels_per_unit);
 }
 
 /// Largest whole factor at which the view fits into the window, but at least 1.
