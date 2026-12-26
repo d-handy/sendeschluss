@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::checksum::checksum;
+use crate::combat::fight;
 use crate::group;
 use crate::map::{Cell, Map, StartUnit};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
@@ -54,7 +55,7 @@ impl Position {
     }
 }
 
-fn length(x: I32F32, y: I32F32) -> I32F32 {
+pub(crate) fn length(x: I32F32, y: I32F32) -> I32F32 {
     let square = |value: I32F32| i128::from(value.to_bits()).pow(2);
     // The root of a sum of squared bit patterns is again a bit pattern with 32 fractional bits.
     I32F32::from_bits((square(x) + square(y)).isqrt() as i64)
@@ -69,6 +70,11 @@ pub struct Unit {
     pub side: Side,
     pub kind: UnitKind,
     pub position: Position,
+    pub health: u32,
+    /// Enemy at which the unit fires.
+    pub(crate) target: Option<UnitId>,
+    /// Steps until the weapon is loaded.
+    pub(crate) reload_steps: u16,
     /// Place where the unit stands, or that it is leaving.
     pub(crate) place: Place,
     /// Place that the unit has reserved and is driving to.
@@ -91,13 +97,16 @@ pub struct Unit {
 }
 
 impl Unit {
-    fn new(id: UnitId, start: &StartUnit) -> Self {
+    fn new(id: UnitId, start: &StartUnit, rules: &UnitRules) -> Self {
         let place = Place::at_start(start.unit, start.cell);
         Self {
             id,
             side: start.side,
             kind: start.unit,
             position: place.position(),
+            health: rules.values(start.unit).health(),
+            target: None,
+            reload_steps: 0,
             place,
             next: None,
             path: VecDeque::new(),
@@ -114,6 +123,17 @@ impl Unit {
     /// Whether the unit still has to carry out a command, even if it is waiting at the moment.
     pub fn is_moving(&self) -> bool {
         self.goal.is_some()
+    }
+
+    /// Forgets the path. A moving unit still drives to its reserved place, because it cannot stand between two cells.
+    fn stop(&mut self) {
+        self.path.clear();
+        self.goal = self.next.map(|place| place.cell);
+        self.waited_steps = 0;
+        self.futile_searches = 0;
+        self.speed_limit = None;
+        self.following_steps = 0;
+        self.wants_to_overtake = false;
     }
 
     /// Whether other units block the way.
@@ -227,7 +247,15 @@ fn drive(units: &mut [Unit], rules: &UnitRules, index: usize) {
 /// The only way to influence a running match, for players and the computer opponent alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    Move { unit: UnitId, to: Cell },
+    Move {
+        unit: UnitId,
+        to: Cell,
+    },
+    /// Stops the unit. It fires as long as the target is in range, but it does not follow it.
+    Attack {
+        unit: UnitId,
+        target: UnitId,
+    },
 }
 
 /// Everything that changes during a match. The checksum covers all of it.
@@ -252,7 +280,7 @@ impl Simulation {
     pub fn new(map: Map, rules: UnitRules, seed: u64) -> Self {
         let units = (0..)
             .zip(map.start_units())
-            .map(|(id, start)| Unit::new(UnitId(id), start))
+            .map(|(id, start)| Unit::new(UnitId(id), start, &rules))
             .collect();
         Self {
             map,
@@ -291,6 +319,7 @@ impl Simulation {
                 self.state.path_requests.push_back(unit.id);
             }
         }
+        fight(&mut self.state.units, &self.rules);
         self.state.step += 1;
     }
 
@@ -312,12 +341,28 @@ impl Simulation {
                 let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) else {
                     return;
                 };
+                unit.target = None;
                 unit.goal = Some(to);
                 unit.futile_searches = 0;
                 if !unit.awaits_path {
                     unit.awaits_path = true;
                     self.state.path_requests.push_back(unit.id);
                 }
+            }
+            Command::Attack { unit, target } => {
+                let units = &mut self.state.units;
+                let side_of = |id: UnitId| units.iter().find(|u| u.id == id).map(|u| u.side);
+                let Some(target_side) = side_of(target) else {
+                    return;
+                };
+                let Some(unit) = units.iter_mut().find(|u| u.id == unit) else {
+                    return;
+                };
+                if unit.side == target_side || self.rules.values(unit.kind).weapon().is_none() {
+                    return;
+                }
+                unit.stop();
+                unit.target = Some(target);
             }
         }
     }
@@ -366,6 +411,7 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::units::rules_text;
 
     const START: Cell = Cell { x: 1, y: 1 };
 
@@ -384,16 +430,7 @@ mod tests {
             )"#,
         )
         .unwrap();
-        let rules = UnitRules::from_ron(
-            "(
-                hamster: (speed_cells_per_minute: 60),
-                wehrpflichtiger: (speed_cells_per_minute: 1),
-                raketentrupp: (speed_cells_per_minute: 1),
-                spitzmaus: (speed_cells_per_minute: 120),
-                vielfrass: (speed_cells_per_minute: 1),
-            )",
-        )
-        .unwrap();
+        let rules = UnitRules::from_ron(&rules_text([60, 1, 1, 120, 1])).unwrap();
         Simulation::new(map, rules, 1)
     }
 
@@ -612,7 +649,10 @@ mod tests {
         let cells = cells_after(&mut simulation, &commands, 1500);
 
         assert_eq!(commands.len(), units.len());
-        for Command::Move { unit, to } in commands {
+        for command in commands {
+            let Command::Move { unit, to } = command else {
+                panic!("{command:?} is no move");
+            };
             assert_eq!(cells[unit.0 as usize], (to.x, to.y), "{unit:?}");
         }
     }

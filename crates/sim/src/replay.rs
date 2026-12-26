@@ -43,18 +43,26 @@ mod tests {
     /// Number of units that `manoever.ron` places.
     const UNITS: u64 = 10;
 
-    /// A command to a random unit in every fifth step.
+    /// A command to a random unit in every fifth step. Every fourth command is an attack.
     fn example() -> Replay {
         let mut replay = Replay::new(1990);
         let mut random = Random::new(7);
         let mut below = |limit: u64| random.next_u64() % limit;
         for step in (0..STEPS).step_by(5) {
-            let command = Command::Move {
-                unit: UnitId(below(UNITS) as u32),
-                to: Cell {
-                    x: below(128) as u16,
-                    y: below(128) as u16,
-                },
+            let unit = UnitId(below(UNITS) as u32);
+            let command = if step % 20 == 15 {
+                Command::Attack {
+                    unit,
+                    target: UnitId(below(UNITS) as u32),
+                }
+            } else {
+                Command::Move {
+                    unit,
+                    to: Cell {
+                        x: below(128) as u16,
+                        y: below(128) as u16,
+                    },
+                }
             };
             replay.record(step, command);
         }
