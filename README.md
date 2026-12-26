@@ -14,7 +14,7 @@ form for every shot fights a cult that obeys a television signal. The game is in
 ## Where it stands
 
 The game is at an early stage. It shows the main menu, the first map and its units. You can
-select your units and send them across the map. They fire at enemies in range, but the shots are not visible yet.
+select your units, send them across the map and attack the enemy. The shots are not visible yet.
 
 | Main menu | First map |
 |---|---|
@@ -59,6 +59,11 @@ The argument is the name of a file in `assets/maps` without `.ron`.
 |---|---|
 | Mouse, or arrow keys and Enter | Choose a menu entry |
 | Arrow keys, or mouse at the screen edge | Move the camera over the map |
+| Left click, or drag a box | Select units, with Shift in addition to the others |
+| Ctrl and 1 to 9, then 1 to 9 | Store a group and select it again |
+| Right click | Send the selected units to a place, or attack an enemy |
+| A, then left click | Attack move: drive to a place and fight the enemies on the way. A right click or Esc cancels it. |
+| S | Stop the selected units |
 | F10 | Return from the battle to the menu |
 
 ## Documentation

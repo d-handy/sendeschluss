@@ -6,7 +6,7 @@ use fixed::types::I32F32;
 
 use crate::angle::Angle;
 use crate::checksum::checksum;
-use crate::combat::{chase, fight};
+use crate::combat::{fight, follow_orders};
 use crate::group;
 use crate::map::{Cell, Map, StartUnit};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
@@ -65,6 +65,15 @@ pub(crate) fn length(x: I32F32, y: I32F32) -> I32F32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnitId(pub u32);
 
+/// What a unit does until it has finished. A plain move needs no order, because the goal of the unit is enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Order {
+    /// Destroy this enemy.
+    Attack(UnitId),
+    /// Drive to the cell, but halt as long as enemies are in range.
+    AttackMove { to: Cell, is_halted: bool },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Unit {
     pub id: UnitId,
@@ -78,8 +87,7 @@ pub struct Unit {
     pub turret: Option<Angle>,
     /// Direction in which the unit last drove.
     pub(crate) course: Angle,
-    /// Enemy that the unit has been ordered to destroy.
-    pub(crate) attack_order: Option<UnitId>,
+    pub(crate) order: Option<Order>,
     /// Steps until the unit may search a new path to the enemy that it follows.
     pub(crate) steps_to_chase: u32,
     /// Steps until the weapon is loaded.
@@ -126,7 +134,7 @@ impl Unit {
             target: None,
             turret: has_turret.then_some(course),
             course,
-            attack_order: None,
+            order: None,
             steps_to_chase: 0,
             reload_steps: 0,
             place,
@@ -289,6 +297,15 @@ pub enum Command {
         unit: UnitId,
         target: UnitId,
     },
+    /// The unit drives to the cell, but halts and fires as long as enemies are in range. Unarmed units just drive.
+    AttackMove {
+        unit: UnitId,
+        to: Cell,
+    },
+    /// The unit forgets its orders and halts in the next cell. It still fires at enemies in range.
+    Stop {
+        unit: UnitId,
+    },
 }
 
 /// Everything that changes during a match. The checksum covers all of it.
@@ -332,7 +349,7 @@ impl Simulation {
         for command in commands {
             self.apply(*command);
         }
-        chase(
+        follow_orders(
             &mut self.state.units,
             &self.rules,
             &mut self.state.path_requests,
@@ -369,17 +386,30 @@ impl Simulation {
             .collect()
     }
 
+    /// Like [`Simulation::group_move`], but the units attack the enemies on their way.
+    pub fn group_attack_move(&self, units: &[UnitId], to: Cell) -> Vec<Command> {
+        group::spread(&self.map, &self.state.units, units, to)
+            .into_iter()
+            .map(|(unit, to)| Command::AttackMove { unit, to })
+            .collect()
+    }
+
     /// Ignores commands to units that no longer exist, because a unit can die between the click and this step.
     fn apply(&mut self, command: Command) {
         match command {
-            Command::Move { unit, to } => {
+            Command::Move { unit, to } | Command::AttackMove { unit, to } => {
                 if self.map.terrain(to.x.into(), to.y.into()).is_none() {
                     return;
                 }
                 let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) else {
                     return;
                 };
-                unit.attack_order = None;
+                let is_armed = self.rules.values(unit.kind).weapon().is_some();
+                let is_attack = matches!(command, Command::AttackMove { .. });
+                unit.order = (is_attack && is_armed).then_some(Order::AttackMove {
+                    to,
+                    is_halted: false,
+                });
                 unit.head_for(to, &mut self.state.path_requests);
             }
             Command::Attack { unit, target } => {
@@ -394,8 +424,14 @@ impl Simulation {
                 if unit.side == target_side || self.rules.values(unit.kind).weapon().is_none() {
                     return;
                 }
-                unit.attack_order = Some(target);
+                unit.order = Some(Order::Attack(target));
                 unit.steps_to_chase = 0;
+            }
+            Command::Stop { unit } => {
+                if let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) {
+                    unit.order = None;
+                    unit.stop();
+                }
             }
         }
     }
@@ -429,6 +465,10 @@ impl Simulation {
 
     pub fn map(&self) -> &Map {
         &self.map
+    }
+
+    pub fn rules(&self) -> &UnitRules {
+        &self.rules
     }
 
     pub fn units(&self) -> &[Unit] {

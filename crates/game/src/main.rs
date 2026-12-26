@@ -1,8 +1,11 @@
 mod battle;
 mod camera;
+mod health_bars;
 mod lighting;
 mod main_menu;
+mod orders;
 mod outline;
+mod overlay;
 mod palette;
 mod pixel_view;
 mod selection;
@@ -21,9 +24,12 @@ use sim::units::UnitRules;
 
 use crate::battle::{BattlePlugin, PLAYER};
 use crate::camera::CameraPlugin;
+use crate::health_bars::HealthBarsPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
+use crate::orders::OrdersPlugin;
 use crate::outline::OutlinePlugin;
+use crate::overlay::OverlayPlugin;
 use crate::pixel_view::PixelViewPlugin;
 use crate::selection::SelectionPlugin;
 use crate::terrain::TerrainPlugin;
@@ -64,6 +70,9 @@ fn main() -> AppExit {
             BattlePlugin { map, rules },
             UnitsPlugin,
             SelectionPlugin,
+            OrdersPlugin,
+            HealthBarsPlugin,
+            OverlayPlugin,
             MainMenuPlugin,
         ))
         .run()

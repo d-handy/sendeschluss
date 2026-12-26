@@ -60,6 +60,40 @@ impl Battle {
         self.orders.extend(self.simulation.group_move(units, to));
     }
 
+    pub fn order_attack(&mut self, units: &[UnitId], target: UnitId) {
+        let orders = units.iter().map(|&unit| Command::Attack { unit, target });
+        self.orders.extend(orders);
+    }
+
+    /// Like [`Battle::order_move`], but the units attack the enemies on their way.
+    pub fn order_attack_move(&mut self, units: &[UnitId], to: Cell) {
+        self.orders
+            .extend(self.simulation.group_attack_move(units, to));
+    }
+
+    pub fn order_stop(&mut self, units: &[UnitId]) {
+        self.orders
+            .extend(units.iter().map(|&unit| Command::Stop { unit }));
+    }
+
+    /// Whether at least one of the units has a weapon.
+    pub fn has_armed(&self, units: &[UnitId]) -> bool {
+        let rules = self.simulation.rules();
+        self.units()
+            .iter()
+            .any(|unit| units.contains(&unit.id) && rules.values(unit.kind).weapon().is_some())
+    }
+
+    /// Health of the unit without damage.
+    pub fn full_health(&self, unit: &Unit) -> u32 {
+        self.simulation.rules().values(unit.kind).health()
+    }
+
+    #[cfg(test)]
+    pub fn take_orders(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.orders)
+    }
+
     fn advance(&mut self) {
         self.simulation.advance(&self.orders);
         self.orders.clear();

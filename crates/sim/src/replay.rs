@@ -44,26 +44,25 @@ mod tests {
     /// Number of units that `manoever.ron` places.
     const UNITS: u64 = 10;
 
-    /// A command to a random unit in every fifth step. Every fourth command is an attack.
+    /// A command to a random unit in every fifth step. Some are attacks, attack moves and stops.
     fn example() -> Replay {
         let mut replay = Replay::new(1990);
         let mut random = Random::new(7);
         let mut below = |limit: u64| random.next_u64() % limit;
         for step in (0..STEPS).step_by(5) {
             let unit = UnitId(below(UNITS) as u32);
-            let command = if step % 20 == 15 {
-                Command::Attack {
+            let to = Cell {
+                x: below(128) as u16,
+                y: below(128) as u16,
+            };
+            let command = match step % 40 {
+                5 => Command::AttackMove { unit, to },
+                15 => Command::Attack {
                     unit,
                     target: UnitId(below(UNITS) as u32),
-                }
-            } else {
-                Command::Move {
-                    unit,
-                    to: Cell {
-                        x: below(128) as u16,
-                        y: below(128) as u16,
-                    },
-                }
+                },
+                25 => Command::Stop { unit },
+                _ => Command::Move { unit, to },
             };
             replay.record(step, command);
         }
@@ -97,11 +96,21 @@ mod tests {
             let rules = UnitRules::from_ron(UNIT_RULES).unwrap();
             let mut simulation = Simulation::new(map, rules, 1990);
             let count = simulation.units().len();
-            // Each of the ten own units attacks one of the five targets on the firing range.
+            // Of every type, one unit attacks a target on the firing range, and one drives there.
             let commands: Vec<_> = (0..10)
-                .map(|unit| Command::Attack {
-                    unit: UnitId(unit),
-                    target: UnitId(10 + unit % 5),
+                .map(|number| {
+                    let unit = UnitId(number);
+                    if number % 2 == 0 {
+                        Command::Attack {
+                            unit,
+                            target: UnitId(10 + number % 5),
+                        }
+                    } else {
+                        Command::AttackMove {
+                            unit,
+                            to: Cell { x: 14, y: 56 },
+                        }
+                    }
                 })
                 .collect();
             simulation.advance(&commands);

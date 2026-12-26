@@ -46,6 +46,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Units fire at enemies in range without an order. They prefer armed enemies, then those that they damage most, then the
   closest one. After an attack order, they follow the enemy. The turret of the Vielfrass turns towards its target before
   it fires, also while the tank drives. Destroyed units disappear (#15).
+- A right click on an enemy attacks it. After the key A, a left click sends the selected units on an attack move: they
+  halt and fire as long as enemies are in range. S stops them. Damaged and selected units show a health bar (#16).
 
 ### Changed
 

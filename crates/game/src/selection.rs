@@ -1,7 +1,4 @@
-//! Lets the player select units and send them across the map with the mouse and the keys 1 to 9.
-//!
-//! Positions are pixels of the world view, counted east and south from the corner of the map. So a box that the player
-//! drags stays in place on the ground while the camera moves.
+//! Lets the player select units with the mouse and the keys 1 to 9.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -9,9 +6,11 @@ use bevy::window::PrimaryWindow;
 use sim::simulation::UnitId;
 use sim::units::UnitKind;
 
-use crate::battle::{Battle, PLAYER};
+use crate::battle::PLAYER;
 use crate::camera::{WorldCamera, move_camera, pixels_per_cell};
 use crate::main_menu::{PHOSPHOR, Screen};
+use crate::orders::AttackMode;
+use crate::overlay::{Overlay, corners, line_width, place_overlays};
 use crate::pixel_view::{PixelView, ViewLayout};
 use crate::units::{DisplayedUnit, place_units};
 
@@ -20,13 +19,6 @@ const CLICK_TOLERANCE: f32 = 4.0;
 
 /// A click may miss the frame of a unit by this many pixels. Soldiers would be hard to hit otherwise.
 const HIT_MARGIN: f32 = 4.0;
-
-/// Length of the lines in the corners of a frame in pixels.
-const CORNER_LENGTH: f32 = 6.0;
-
-const GOAL_SECONDS: f32 = 0.6;
-/// Half the side of the goal marker in pixels when it appears and before it disappears.
-const GOAL_SIZE: (f32, f32) = (14.0, 5.0);
 
 /// The keys of the control groups.
 const GROUP_KEYS: [KeyCode; 9] = [
@@ -53,25 +45,23 @@ impl Plugin for SelectionPlugin {
                     forget_destroyed_units,
                     use_groups,
                     select_units,
-                    order_units,
                     mark_selection,
                     show_box,
-                    animate_goals,
-                    place_overlays,
                 )
                     .chain()
                     // Otherwise the frames would lag behind the units by one picture.
                     .after(move_camera)
                     .after(place_units)
+                    .before(place_overlays)
                     .run_if(in_state(Screen::Battle)),
             )
-            .add_systems(OnExit(Screen::Battle), clear_overlays);
+            .add_systems(OnExit(Screen::Battle), cancel_drag);
     }
 }
 
 #[derive(Resource, Default)]
-struct Selection {
-    units: Vec<UnitId>,
+pub struct Selection {
+    pub units: Vec<UnitId>,
     groups: [Vec<UnitId>; GROUP_KEYS.len()],
 }
 
@@ -111,26 +101,22 @@ impl Selection {
 
 /// Where the player pressed the left mouse button, as long as it is held.
 #[derive(Resource, Default)]
-struct Drag(Option<Vec2>);
+pub struct Drag(Option<Vec2>);
 
 #[derive(SystemParam)]
-struct MapCursor<'w, 's> {
+pub struct MapCursor<'w, 's> {
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
-    layout: Res<'w, ViewLayout>,
+    pub layout: Res<'w, ViewLayout>,
     camera: Single<'w, 's, &'static WorldCamera>,
 }
 
 impl MapCursor<'_, '_> {
-    /// `None` if the cursor is outside the window.
-    fn position(&self) -> Option<Vec2> {
+    /// Position in pixels of the map, or `None` if the cursor is outside the window.
+    pub fn position(&self) -> Option<Vec2> {
         let cursor = self.window.physical_cursor_position()?;
         Some(self.camera.corner_pixel().as_vec2() + self.layout.pixel_at(cursor))
     }
 }
-
-/// Interface node that covers this area of the map.
-#[derive(Component)]
-struct Overlay(Rect);
 
 /// Frame around a selected unit.
 #[derive(Component)]
@@ -139,24 +125,17 @@ struct SelectionMark(UnitId);
 #[derive(Component)]
 struct DragBox;
 
-/// Marks the place to which the player has sent units.
-#[derive(Component)]
-struct GoalMark {
-    place: Vec2,
-    timer: Timer,
-}
-
 fn is_click(start: Vec2, end: Vec2) -> bool {
     start.distance(end) <= CLICK_TOLERANCE
 }
 
 /// Point of the ground on which a unit stands.
-fn foot_of(transform: &Transform) -> Vec2 {
+pub fn foot_of(transform: &Transform) -> Vec2 {
     (transform.translation.xz() * pixels_per_cell()).round()
 }
 
 /// Area that a unit covers on the screen, whatever its heading.
-fn frame_of(kind: UnitKind, foot: Vec2) -> Rect {
+pub fn frame_of(kind: UnitKind, foot: Vec2) -> Rect {
     // Taken from the size of the models. They stand on the ground, so most of a model is above its foot.
     let (half_size, height) = match kind {
         UnitKind::Hamster => (Vec2::new(38.0, 30.0), 8.0),
@@ -168,7 +147,7 @@ fn frame_of(kind: UnitKind, foot: Vec2) -> Rect {
 }
 
 /// Of several units under the cursor, the one whose centre is closest.
-fn unit_at(units: &[(UnitId, Rect)], cursor: Vec2) -> Option<UnitId> {
+pub fn unit_at(units: &[(UnitId, Rect)], cursor: Vec2) -> Option<UnitId> {
     units
         .iter()
         .filter(|(_, frame)| frame.inflate(HIT_MARGIN).contains(cursor))
@@ -206,15 +185,17 @@ fn use_groups(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection>)
     }
 }
 
-fn select_units(
+pub fn select_units(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     cursor: MapCursor,
     displayed: Query<(&DisplayedUnit, &Transform)>,
+    attack_mode: Res<AttackMode>,
     mut drag: ResMut<Drag>,
     mut selection: ResMut<Selection>,
 ) {
-    if mouse.just_pressed(MouseButton::Left) {
+    // In attack mode, the click is an order.
+    if mouse.just_pressed(MouseButton::Left) && !attack_mode.0 {
         drag.0 = cursor.position();
     }
     if mouse.pressed(MouseButton::Left) {
@@ -234,36 +215,6 @@ fn select_units(
     } else {
         selection.enclose(units_in(&own, Rect::from_corners(start, end)), extends);
     }
-}
-
-fn order_units(
-    mut commands: Commands,
-    mouse: Res<ButtonInput<MouseButton>>,
-    cursor: MapCursor,
-    selection: Res<Selection>,
-    mut battle: ResMut<Battle>,
-    view: Single<Entity, With<PixelView>>,
-) {
-    if !mouse.just_pressed(MouseButton::Right) || selection.units.is_empty() {
-        return;
-    }
-    let Some(place) = cursor.position() else {
-        return;
-    };
-    // The middle of the pixel. Its corner could lie in the next cell.
-    let Some(cell) = battle.cell_at((place + 0.5) / pixels_per_cell()) else {
-        return;
-    };
-    battle.order_move(&selection.units, cell);
-    commands.spawn((
-        GoalMark {
-            place,
-            timer: Timer::from_seconds(GOAL_SECONDS, TimerMode::Once),
-        },
-        Overlay(Rect::from_center_half_size(place, Vec2::splat(GOAL_SIZE.0))),
-        corners(cursor.layout.units_per_pixel),
-        ChildOf(*view),
-    ));
 }
 
 /// Keeps one frame around each selected unit.
@@ -295,7 +246,7 @@ fn mark_selection(
             commands.spawn((
                 SelectionMark(*unit),
                 Overlay(area),
-                corners(layout.units_per_pixel),
+                corners(layout.units_per_pixel, PHOSPHOR),
                 ChildOf(*view),
             ));
         }
@@ -333,92 +284,9 @@ fn show_box(
     }
 }
 
-/// The marker closes around the goal and then disappears.
-fn animate_goals(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut goals: Query<(Entity, &mut GoalMark, &mut Overlay)>,
-) {
-    for (entity, mut goal, mut overlay) in &mut goals {
-        if goal.timer.tick(time.delta()).is_finished() {
-            commands.entity(entity).despawn();
-        }
-        let half_size = GOAL_SIZE.0.lerp(GOAL_SIZE.1, goal.timer.fraction()).round();
-        overlay.0 = Rect::from_center_half_size(goal.place, Vec2::splat(half_size));
-    }
-}
-
-fn place_overlays(
-    layout: Res<ViewLayout>,
-    camera: Single<&WorldCamera>,
-    mut overlays: Query<(&Overlay, &mut Node)>,
-) {
-    let corner = camera.corner_pixel().as_vec2();
-    for (overlay, mut node) in &mut overlays {
-        let position = (overlay.0.min - corner) * layout.units_per_pixel;
-        let size = overlay.0.size() * layout.units_per_pixel;
-        let placed = Node {
-            position_type: PositionType::Absolute,
-            left: px(position.x),
-            top: px(position.y),
-            width: px(size.x),
-            height: px(size.y),
-            ..node.clone()
-        };
-        node.set_if_neq(placed);
-    }
-}
-
-/// Removes everything that would otherwise remain visible behind the menu. The selection itself stays.
-fn clear_overlays(
-    mut commands: Commands,
-    mut drag: ResMut<Drag>,
-    overlays: Query<Entity, With<Overlay>>,
-) {
+/// The selection itself stays, so that it is still there after a look at the menu.
+fn cancel_drag(mut drag: ResMut<Drag>) {
     drag.0 = None;
-    for entity in &overlays {
-        commands.entity(entity).despawn();
-    }
-}
-
-/// Lines as wide as one pixel of the world view.
-fn line_width(units_per_pixel: f32) -> Val {
-    // Bevy rounds borders down to whole pixels of the screen. The surplus covers errors in the last digit.
-    px(units_per_pixel * 1.01)
-}
-
-/// A node with an angle in each of its four corners.
-fn corners(units_per_pixel: f32) -> impl Bundle {
-    let line = line_width(units_per_pixel);
-    let length = px(CORNER_LENGTH * units_per_pixel);
-    let corner = |inset: UiRect, border: UiRect| {
-        (
-            Node {
-                position_type: PositionType::Absolute,
-                left: inset.left,
-                right: inset.right,
-                top: inset.top,
-                bottom: inset.bottom,
-                width: length,
-                height: length,
-                border,
-                ..default()
-            },
-            BorderColor::all(PHOSPHOR),
-        )
-    };
-    let free = UiRect::all(Val::Auto);
-    let (left, right) = (free.with_left(px(0)), free.with_right(px(0)));
-    let (left_line, right_line) = (UiRect::left(line), UiRect::right(line));
-    (
-        Node::default(),
-        children![
-            corner(left.with_top(px(0)), left_line.with_top(line)),
-            corner(right.with_top(px(0)), right_line.with_top(line)),
-            corner(left.with_bottom(px(0)), left_line.with_bottom(line)),
-            corner(right.with_bottom(px(0)), right_line.with_bottom(line)),
-        ],
-    )
 }
 
 #[cfg(test)]
@@ -457,6 +325,7 @@ mod tests {
             .init_resource::<ViewLayout>()
             .init_resource::<Selection>()
             .init_resource::<Drag>()
+            .init_resource::<AttackMode>()
             .add_systems(
                 Update,
                 (forget_destroyed_units, use_groups, select_units).chain(),
@@ -536,6 +405,14 @@ mod tests {
         assert_eq!(click(&mut app, over(ENEMY)), [FAR]);
         let around_near = (over(NEAR) - 30.0, over(NEAR) + 30.0);
         assert_eq!(drag(&mut app, around_near.0, around_near.1), [FAR, NEAR]);
+    }
+
+    #[test]
+    fn click_in_attack_mode_does_not_change_the_selection() {
+        let mut app = app();
+        click(&mut app, over(NEAR));
+        app.world_mut().resource_mut::<AttackMode>().0 = true;
+        assert_eq!(click(&mut app, over(FAR)), [NEAR]);
     }
 
     #[test]
