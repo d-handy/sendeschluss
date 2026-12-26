@@ -120,7 +120,7 @@ def finish(picture):
 
 def main_banner():
     picture = background("szene_nacht.png", 20, 440)
-    add_spaced_text(picture, (MARGIN, 72), "ECHTZEIT-STRATEGIE · DEUTSCHLAND 1999", 24, AMBER, 4)
+    add_spaced_text(picture, (MARGIN, 72), "ECHTZEIT-STRATEGIE · DEUTSCHLAND, SOMMER 1990", 24, AMBER, 4)
     picture = add_title(picture, (MARGIN, 212), "SENDE", 168, BLUE_CHROME)
     picture = add_title(picture, (MARGIN, 348), "SCHLUSS", 168, ORANGE_CHROME)
     text = "Der Feind greift an. Ein Arbeitskreis wurde gebildet."

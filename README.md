@@ -1,4 +1,4 @@
-![Sendeschluss: real-time strategy, Germany 1999](docs/images/banner.png)
+![Sendeschluss: real-time strategy, Germany, summer of 1990](docs/images/banner.png)
 
 # Sendeschluss
 

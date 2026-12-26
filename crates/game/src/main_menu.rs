@@ -109,7 +109,7 @@ fn title_and_buttons(fonts: &Fonts) -> impl Bundle {
         children![
             (
                 text(
-                    "ECHTZEIT-STRATEGIE · DEUTSCHLAND 1999",
+                    "ECHTZEIT-STRATEGIE · DEUTSCHLAND, SOMMER 1990",
                     &fonts.label,
                     27.0,
                     AMBER
