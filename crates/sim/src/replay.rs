@@ -32,13 +32,16 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::Map;
+    use crate::map::{Cell, Map};
     use crate::random::Random;
-    use crate::simulation::{Cell, Simulation, UnitId};
+    use crate::simulation::{Simulation, UnitId};
+    use crate::units::UnitRules;
 
     const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
+    const UNIT_RULES: &str = include_str!("../../../assets/rules/units.ron");
     const STEPS: u32 = 1000;
-    const UNITS: u16 = 20;
+    /// Number of units that `manoever.ron` places.
+    const UNITS: u64 = 10;
 
     /// A command to a random unit in every fifth step.
     fn example() -> Replay {
@@ -47,7 +50,7 @@ mod tests {
         let mut below = |limit: u64| random.next_u64() % limit;
         for step in (0..STEPS).step_by(5) {
             let command = Command::Move {
-                unit: UnitId(below(UNITS.into()) as u32),
+                unit: UnitId(below(UNITS) as u32),
                 to: Cell {
                     x: below(128) as u16,
                     y: below(128) as u16,
@@ -61,8 +64,9 @@ mod tests {
     /// Checksum after each step.
     fn checksums(replay: &Replay) -> Vec<u64> {
         let map = Map::from_ron(MANOEVER).unwrap();
-        let start_cells: Vec<Cell> = (0..UNITS).map(|i| Cell { x: 10 + i, y: 10 }).collect();
-        let mut simulation = Simulation::new(map, replay.seed, &start_cells);
+        let rules = UnitRules::from_ron(UNIT_RULES).unwrap();
+        let mut simulation = Simulation::new(map, rules, replay.seed);
+        assert_eq!(simulation.units().len() as u64, UNITS);
         (0..STEPS)
             .map(|step| {
                 assert_eq!(simulation.step(), step);

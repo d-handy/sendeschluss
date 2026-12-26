@@ -1,0 +1,8 @@
+// Values of the unit types. A cell is 4 m wide.
+(
+    hamster: (speed_cells_per_minute: 60),
+    wehrpflichtiger: (speed_cells_per_minute: 45),
+    raketentrupp: (speed_cells_per_minute: 36),
+    spitzmaus: (speed_cells_per_minute: 180),
+    vielfrass: (speed_cells_per_minute: 75),
+)

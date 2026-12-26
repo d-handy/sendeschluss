@@ -130,4 +130,17 @@
         "................................................................................................................................",
         "................................................................................................................................",
     ],
+    // Red mirrors Blue through the centre of the map.
+    units: [
+        (side: Blue, unit: Hamster, cell: (16, 18)),
+        (side: Blue, unit: Spitzmaus, cell: (20, 18)),
+        (side: Blue, unit: Vielfrass, cell: (22, 18)),
+        (side: Blue, unit: Wehrpflichtiger, cell: (20, 21)),
+        (side: Blue, unit: Raketentrupp, cell: (22, 21)),
+        (side: Red, unit: Hamster, cell: (111, 109)),
+        (side: Red, unit: Spitzmaus, cell: (107, 109)),
+        (side: Red, unit: Vielfrass, cell: (105, 109)),
+        (side: Red, unit: Wehrpflichtiger, cell: (107, 106)),
+        (side: Red, unit: Raketentrupp, cell: (105, 106)),
+    ],
 )

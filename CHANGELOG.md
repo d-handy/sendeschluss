@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Objects have dark outlines, and the world uses light dithering and a fixed palette of 112 colours (#52).
 - `sim` advances the battle in 20 steps per second and changes it only through commands. Replaying the commands of a
   match gives the same checksum after every step. Units move in a straight line for now (#7).
+- `assets/rules/units.ron` sets the speed of the five unit types. Map files list the units that each side starts with, and
+  `manoever.ron` places one of every type per side (#8).
 
 ### Changed
 

@@ -3,19 +3,11 @@
 use fixed::types::I32F32;
 
 use crate::checksum::checksum;
-use crate::map::Map;
+use crate::map::{Cell, Map};
 use crate::random::Random;
+use crate::units::{Side, UnitKind, UnitRules};
 
 pub const STEPS_PER_SECOND: u32 = 20;
-
-/// Two cells per second. Applies to every unit until the unit types bring their own speed.
-const SPEED_CELLS_PER_STEP: I32F32 = I32F32::lit("0.1");
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Cell {
-    pub x: u16,
-    pub y: u16,
-}
 
 /// A point on the map in cells. The centre of cell (0, 0) is (0.5, 0.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +50,8 @@ pub struct UnitId(pub u32);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Unit {
     pub id: UnitId,
+    pub side: Side,
+    pub kind: UnitKind,
     pub position: Position,
     pub target: Option<Position>,
 }
@@ -79,22 +73,26 @@ struct State {
 #[derive(Clone, Debug)]
 pub struct Simulation {
     map: Map,
+    rules: UnitRules,
     state: State,
 }
 
 impl Simulation {
-    /// Places one unit on each start cell and numbers them in this order, starting at 0.
-    pub fn new(map: Map, seed: u64, start_cells: &[Cell]) -> Self {
+    /// Places the start units of the map and numbers them in this order, starting at 0.
+    pub fn new(map: Map, rules: UnitRules, seed: u64) -> Self {
         let units = (0..)
-            .zip(start_cells)
-            .map(|(id, cell)| Unit {
+            .zip(map.start_units())
+            .map(|(id, start)| Unit {
                 id: UnitId(id),
-                position: Position::centre_of(*cell),
+                side: start.side,
+                kind: start.unit,
+                position: Position::centre_of(start.cell),
                 target: None,
             })
             .collect();
         Self {
             map,
+            rules,
             state: State {
                 step: 0,
                 random: Random::new(seed),
@@ -110,7 +108,8 @@ impl Simulation {
         }
         for unit in &mut self.state.units {
             if let Some(target) = unit.target {
-                unit.position = unit.position.moved_towards(target, SPEED_CELLS_PER_STEP);
+                let speed = self.rules.values(unit.kind).speed_cells_per_step();
+                unit.position = unit.position.moved_towards(target, speed);
                 if unit.position == target {
                     unit.target = None;
                 }
@@ -142,7 +141,7 @@ impl Simulation {
         &self.state.units
     }
 
-    /// Checksum of everything that changes during a match. The map is not part of it.
+    /// Checksum of everything that changes during a match. The map and the unit rules are not part of it.
     pub fn checksum(&self) -> u64 {
         checksum(&self.state)
     }
@@ -154,12 +153,29 @@ mod tests {
 
     const START: Cell = Cell { x: 1, y: 1 };
 
+    /// The unit with the number 0 moves two cells per second, the one with the number 1 half as fast.
     fn simulation() -> Simulation {
         let map = Map::from_ron(
-            r#"(terrain: ["........", "........", "........", "........", "........", "........"])"#,
+            r#"(
+                terrain: ["........", "........", "........", "........", "........", "........"],
+                units: [
+                    (side: Blue, unit: Spitzmaus, cell: (1, 1)),
+                    (side: Red, unit: Hamster, cell: (1, 2)),
+                ],
+            )"#,
         )
         .unwrap();
-        Simulation::new(map, 1, &[START])
+        let rules = UnitRules::from_ron(
+            "(
+                hamster: (speed_cells_per_minute: 60),
+                wehrpflichtiger: (speed_cells_per_minute: 1),
+                raketentrupp: (speed_cells_per_minute: 1),
+                spitzmaus: (speed_cells_per_minute: 120),
+                vielfrass: (speed_cells_per_minute: 1),
+            )",
+        )
+        .unwrap();
+        Simulation::new(map, rules, 1)
     }
 
     fn move_to(x: u16, y: u16) -> Command {
@@ -211,12 +227,53 @@ mod tests {
     fn ignores_unknown_units_and_targets_outside_the_map() {
         let mut simulation = simulation();
         let unknown_unit = Command::Move {
-            unit: UnitId(1),
+            unit: UnitId(2),
             to: Cell { x: 4, y: 5 },
         };
         simulation.advance(&[unknown_unit, move_to(8, 0), move_to(0, 6)]);
 
-        assert_eq!(simulation.units()[0].target, None);
+        assert!(simulation.units().iter().all(|unit| unit.target.is_none()));
+    }
+
+    #[test]
+    fn each_type_moves_at_its_own_speed() {
+        let mut simulation = simulation();
+        let slow_move = Command::Move {
+            unit: UnitId(1),
+            to: Cell { x: 6, y: 2 },
+        };
+        simulation.advance(&[move_to(6, 1), slow_move]);
+
+        let [fast, slow] = [0, 1].map(|i| simulation.units()[i].position.x - I32F32::lit("1.5"));
+        let tolerance = I32F32::lit("0.000001");
+        assert!((fast - I32F32::lit("0.1")).abs() < tolerance);
+        assert!((slow - I32F32::lit("0.05")).abs() < tolerance);
+    }
+
+    #[test]
+    fn every_type_starts_at_its_cell_of_the_first_map() {
+        let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
+        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let start_units = map.start_units().to_vec();
+        let simulation = Simulation::new(map, rules, 1);
+
+        assert_eq!(simulation.units().len(), start_units.len());
+        for (unit, start) in simulation.units().iter().zip(&start_units) {
+            assert_eq!((unit.side, unit.kind), (start.side, start.unit));
+            assert_eq!(unit.position, Position::centre_of(start.cell));
+        }
+        for kind in [
+            UnitKind::Hamster,
+            UnitKind::Wehrpflichtiger,
+            UnitKind::Raketentrupp,
+            UnitKind::Spitzmaus,
+            UnitKind::Vielfrass,
+        ] {
+            assert!(
+                start_units.iter().any(|start| start.unit == kind),
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
