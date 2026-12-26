@@ -11,3 +11,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - GitHub Actions run formatting, Clippy and tests for every pull request and every push to `main` (#3).
 - `sim` loads terrain maps from RON text and reports the row and column of invalid cells. The first map is
   `assets/maps/manoever.ron` (#4).
+- Interface and visual design with preview screens, placeholder images and the scripts that generate them (#45).

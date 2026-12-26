@@ -79,17 +79,29 @@ wins by destroying the opponent.
 
 Production slows down when power runs short. Flimmer slowly grows back, so a match cannot run dry.
 
+### Screens
+
+Main menu, briefing, battle, pause menu, settings and after-action report. The
+[interface design](design/interface.md) describes each of them.
+
 ### After version 1
 
-Testbild-Orden, fog of war, campaign, defensive buildings, superweapons, multiplayer, English translation.
+Testbild-Orden, fog of war, campaign, defensive buildings, selling buildings, superweapons, watching replays,
+multiplayer, English translation.
 
 ## Art and sound
 
-- 3D with a fixed, angled camera, low-poly models, shadows, bloom and particles. A pixel filter is an option.
-- Characters are painted portraits in the style of VHS covers, with three or four expressions each. There are no
-  videos.
-- Python scripts generate the first placeholders: models through Blender, simple sound effects, and portraits as
-  silhouettes in a monitor frame. Moving parts such as turrets are separate objects.
+The [interface design](design/interface.md) records colours, type, layout and lighting.
+
+- The world is 3D with low-poly models, shadows, bloom and particles. It is rendered at 640 × 360 and scaled up three
+  times without smoothing, so it looks like pixel art. The interface on top is sharp at full resolution.
+- The camera is fixed: orthographic, pitched 50 degrees, north up, 16 pixels per cell. There is no zoom in version 1,
+  because it would break the pixel grid.
+- Four lighting setups: morning, noon, dusk and night. The time of day changes the picture, not the rules.
+- Characters are pixel art busts in a monitor frame, with four expressions each. There are no videos.
+- Python scripts generate the placeholders. Those in `tools/placeholders` draw portraits, build tiles and reference
+  scenes. Blender scripts build the 3D models after the shapes and sizes in `tools/placeholders/models.py`. Moving
+  parts such as turrets are separate objects. Simple sound effects come from Python as well.
 - Scripts and generated files are both in the repository, so the game runs without Blender. A finished asset replaces
   its placeholder under the same file name.
 - CC0 assets and our own voice recordings replace the placeholders later. Until then unit lines appear as text.
@@ -106,7 +118,7 @@ Testbild-Orden, fog of war, campaign, defensive buildings, superweapons, multipl
 | Map | 128 × 128 cells of 4 m, flat, rocks and water as obstacles |
 | Movement | A* per unit with a limited number of searches per step. A cell holds one vehicle or four infantry. |
 | Computer opponent | Build list and attack waves, using the same commands and rules as the player |
-| Controls | Left click selects, right click commands, box selection, control groups, build bar on the right, minimap |
+| Controls | Left click selects, right click commands, box selection, control groups, rally points, build bar on the right, minimap |
 | User interface | Bevy UI |
 | Game values | RON files |
 | Text | Language files, German first |
@@ -120,8 +132,9 @@ may follow.
 
 ## Licence
 
-Code is licensed under `MIT OR Apache-2.0`. Every asset is recorded in a list with its source and licence. We do not
-copy code from the C&C sources that EA released under the GPL, and we do not use C&C names, logos or assets.
+Code and generated placeholders are licensed under `MIT OR Apache-2.0`. The [asset list](design/asset-list.md) records
+the source and licence of every asset. We do not copy code from the C&C sources that EA released under the GPL, and we
+do not use C&C names, logos or assets.
 
 ## Milestones
 
