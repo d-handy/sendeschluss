@@ -1,13 +1,15 @@
 //! Terrain maps and their RON format.
 //!
 //! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water and `=` is a
-//! bridge over water.
+//! bridge over water. The optional list `units` places the units that a match starts with.
 
 use std::error::Error;
 use std::fmt;
 
 use ron::error::SpannedError;
 use serde::Deserialize;
+
+use crate::units::{Side, UnitKind};
 
 pub const CELL_SIZE_METRES: u32 = 4;
 
@@ -32,6 +34,38 @@ impl Terrain {
             _ => None,
         }
     }
+
+    fn is_passable(self) -> bool {
+        matches!(self, Self::Ground | Self::Bridge)
+    }
+}
+
+/// Column and row of a cell, both counted from 0. Map files write it as `(x, y)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(from = "(u16, u16)")]
+pub struct Cell {
+    pub x: u16,
+    pub y: u16,
+}
+
+impl From<(u16, u16)> for Cell {
+    fn from((x, y): (u16, u16)) -> Self {
+        Self { x, y }
+    }
+}
+
+impl fmt::Display for Cell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.x, self.y)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartUnit {
+    pub side: Side,
+    pub unit: UnitKind,
+    pub cell: Cell,
 }
 
 /// A rectangular map. Cell (0, 0) is the first character of the first row.
@@ -39,6 +73,7 @@ impl Terrain {
 pub struct Map {
     width: usize,
     cells: Vec<Terrain>,
+    start_units: Vec<StartUnit>,
 }
 
 impl Map {
@@ -46,8 +81,8 @@ impl Map {
     ///
     /// # Errors
     ///
-    /// Returns a [`MapError`] if the text is not valid RON or does not describe a rectangle of known terrain with at
-    /// most [`MAX_SIDE_CELLS`] cells per side.
+    /// Returns a [`MapError`] if the text is not valid RON, does not describe a rectangle of known terrain with at most
+    /// [`MAX_SIDE_CELLS`] cells per side, or places a unit where it cannot stand.
     pub fn from_ron(text: &str) -> Result<Self, MapError> {
         let file: MapFile = ron::from_str(text).map_err(MapError::Syntax)?;
 
@@ -79,7 +114,34 @@ impl Map {
                 cells.push(terrain);
             }
         }
-        Ok(Self { width, cells })
+        let map = Self {
+            width,
+            cells,
+            start_units: file.units,
+        };
+        map.check_start_units()?;
+        Ok(map)
+    }
+
+    fn check_start_units(&self) -> Result<(), MapError> {
+        for (i, StartUnit { cell, .. }) in self.start_units.iter().enumerate() {
+            let terrain = self
+                .terrain(cell.x.into(), cell.y.into())
+                .ok_or(MapError::StartOutsideMap { cell: *cell })?;
+            if !terrain.is_passable() {
+                return Err(MapError::StartBlocked {
+                    cell: *cell,
+                    terrain,
+                });
+            }
+            if self.start_units[..i]
+                .iter()
+                .any(|other| other.cell == *cell)
+            {
+                return Err(MapError::StartOccupied { cell: *cell });
+            }
+        }
+        Ok(())
     }
 
     /// Width in cells.
@@ -99,12 +161,19 @@ impl Map {
         }
         self.cells.get(y * self.width + x).copied()
     }
+
+    /// Units that a match starts with.
+    pub fn start_units(&self) -> &[StartUnit] {
+        &self.start_units
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MapFile {
     terrain: Vec<String>,
+    #[serde(default)]
+    units: Vec<StartUnit>,
 }
 
 /// Rows and columns count from 1, as in a text editor.
@@ -125,6 +194,16 @@ pub enum MapError {
         row: usize,
         column: usize,
         character: char,
+    },
+    StartOutsideMap {
+        cell: Cell,
+    },
+    StartBlocked {
+        cell: Cell,
+        terrain: Terrain,
+    },
+    StartOccupied {
+        cell: Cell,
     },
 }
 
@@ -150,6 +229,15 @@ impl fmt::Display for MapError {
                 f,
                 "row {row}, column {column}: unknown terrain {character:?}"
             ),
+            Self::StartOutsideMap { cell } => {
+                write!(f, "the start cell {cell} is outside the map")
+            }
+            Self::StartBlocked { cell, terrain } => {
+                write!(f, "the start cell {cell} is blocked: {terrain:?}")
+            }
+            Self::StartOccupied { cell } => {
+                write!(f, "two units start on the cell {cell}")
+            }
         }
     }
 }
@@ -232,6 +320,40 @@ mod tests {
     }
 
     #[test]
+    fn rejects_start_cells_where_a_unit_cannot_stand() {
+        let map_text = |cells: &[&str]| {
+            let units: String = cells
+                .iter()
+                .map(|cell| format!("(side: Red, unit: Hamster, cell: {cell}),"))
+                .collect();
+            format!(r##"(terrain: [".#~="], units: [{units}])"##)
+        };
+
+        assert!(Map::from_ron(&map_text(&["(0, 0)", "(3, 0)"])).is_ok());
+        for (cells, expected) in [
+            (
+                ["(3, 0)", "(4, 0)"],
+                "the start cell (4, 0) is outside the map",
+            ),
+            (
+                ["(3, 0)", "(0, 1)"],
+                "the start cell (0, 1) is outside the map",
+            ),
+            (
+                ["(3, 0)", "(1, 0)"],
+                "the start cell (1, 0) is blocked: Rock",
+            ),
+            (
+                ["(3, 0)", "(2, 0)"],
+                "the start cell (2, 0) is blocked: Water",
+            ),
+            (["(3, 0)", "(3, 0)"], "two units start on the cell (3, 0)"),
+        ] {
+            assert_eq!(error_message(&map_text(&cells)), expected);
+        }
+    }
+
+    #[test]
     fn names_the_position_of_a_syntax_error() {
         assert_eq!(
             error_message("(\n    terrain: [\n        5,\n    ],\n)"),
@@ -249,6 +371,19 @@ mod tests {
                 let opposite = map.terrain(map.width() - 1 - x, map.height() - 1 - y);
                 assert_eq!(map.terrain(x, y), opposite, "cell ({x}, {y})");
             }
+        }
+
+        let army = |side: Side| map.start_units().iter().filter(move |u| u.side == side);
+        assert_eq!(army(Side::Blue).count(), army(Side::Red).count());
+        for blue in army(Side::Blue) {
+            let opposite = Cell {
+                x: 127 - blue.cell.x,
+                y: 127 - blue.cell.y,
+            };
+            assert!(
+                army(Side::Red).any(|red| red.unit == blue.unit && red.cell == opposite),
+                "{blue:?}"
+            );
         }
     }
 }

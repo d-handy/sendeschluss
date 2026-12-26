@@ -8,3 +8,4 @@ pub mod map;
 pub mod random;
 pub mod replay;
 pub mod simulation;
+pub mod units;
