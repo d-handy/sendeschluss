@@ -1,0 +1,3 @@
+[env]
+# Bevy would otherwise look for assets in crates/game.
+BEVY_ASSET_ROOT = { value = "", relative = true }

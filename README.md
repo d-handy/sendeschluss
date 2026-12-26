@@ -1,6 +1,6 @@
 # Sendeschluss
 
-A retro real-time strategy game set in Germany in 1999, written in Rust with Bevy. So far it opens an empty window.
+A retro real-time strategy game set in Germany in 1999, written in Rust with Bevy. So far it shows the first map.
 The [game concept](docs/concept.md) describes the setting, version 1 and the milestones.
 
 ## Build and run
