@@ -1,3 +1,4 @@
+mod battle;
 mod camera;
 mod lighting;
 mod main_menu;
@@ -5,29 +6,34 @@ mod outline;
 mod palette;
 mod pixel_view;
 mod terrain;
+mod units;
 
-use std::error::Error;
+use std::fmt::Display;
 use std::fs;
 
 use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
 use bevy::window::WindowMode;
 use sim::map::Map;
+use sim::units::{Side, UnitRules};
 
+use crate::battle::BattlePlugin;
 use crate::camera::CameraPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
 use crate::outline::OutlinePlugin;
 use crate::pixel_view::PixelViewPlugin;
 use crate::terrain::TerrainPlugin;
+use crate::units::UnitsPlugin;
 
 const MAP_PATH: &str = "assets/maps/manoever.ron";
+const UNIT_RULES_PATH: &str = "assets/rules/units.ron";
 
 fn main() -> AppExit {
-    let map = match load_map() {
-        Ok(map) => map,
+    let (map, rules) = match load_match() {
+        Ok(loaded) => loaded,
         Err(error) => {
-            eprintln!("cannot load {MAP_PATH}: {error}");
+            eprintln!("{error}");
             return AppExit::error();
         }
     };
@@ -42,17 +48,41 @@ fn main() -> AppExit {
             ..default()
         }))
         .add_plugins((
-            CameraPlugin { map_size },
+            CameraPlugin {
+                map_size,
+                battle_start: centre_of_own_units(&map),
+            },
             PixelViewPlugin,
             LightingPlugin,
             OutlinePlugin,
-            TerrainPlugin { map },
+            TerrainPlugin { map: map.clone() },
+            BattlePlugin { map, rules },
+            UnitsPlugin,
             MainMenuPlugin,
         ))
         .run()
 }
 
-fn load_map() -> Result<Map, Box<dyn Error>> {
-    let text = fs::read_to_string(FileAssetReader::get_base_path().join(MAP_PATH))?;
-    Ok(Map::from_ron(&text)?)
+fn load_match() -> Result<(Map, UnitRules), String> {
+    Ok((
+        load(MAP_PATH, Map::from_ron)?,
+        load(UNIT_RULES_PATH, UnitRules::from_ron)?,
+    ))
+}
+
+fn load<T, E: Display>(path: &str, parse: fn(&str) -> Result<T, E>) -> Result<T, String> {
+    let text = fs::read_to_string(FileAssetReader::get_base_path().join(path))
+        .map_err(|error| format!("cannot load {path}: {error}"))?;
+    parse(&text).map_err(|error| format!("cannot load {path}: {error}"))
+}
+
+/// Centre of the area in which the player starts, in cells. The player has the blue side.
+fn centre_of_own_units(map: &Map) -> Option<Vec2> {
+    map.start_units()
+        .iter()
+        .filter(|start| start.side == Side::Blue)
+        .map(|start| Vec2::new(start.cell.x.into(), start.cell.y.into()) + 0.5)
+        .map(|centre| Rect::from_corners(centre, centre))
+        .reduce(|area, unit| area.union(unit))
+        .map(|area| area.center())
 }

@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `manoever.ron` places one of every type per side (#8).
 - The main menu plays the march "Alte Kameraden" in a recording from the early 20th century (#63).
 - Placeholder models of the five units, built by a Blender script. Turrets, wheels and legs are separate objects (#11).
+- `game` shows the units, runs the simulation during the battle and moves the units smoothly between its steps. The units
+  of the player drive around a rectangle until they can be given orders (#12).
 
 ### Changed
 
