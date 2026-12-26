@@ -1,0 +1,217 @@
+//! Path finding with A*.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use crate::map::{Cell, Map};
+use crate::units::UnitKind;
+
+// Whole numbers in the ratio of the side and the diagonal of a cell.
+const STRAIGHT_COST: u32 = 10;
+const DIAGONAL_COST: u32 = 14;
+
+const DIRECTIONS: [(i16, i16); 8] = [
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+];
+
+/// Returns the cells of a shortest path for this type of unit, without `from` and with the goal.
+///
+/// If `to` cannot be reached, the path leads to the reachable cell that is closest to it. It is empty if the unit is
+/// already there.
+pub fn find_path(map: &Map, kind: UnitKind, from: Cell, to: Cell) -> Vec<Cell> {
+    let index = |cell: Cell| usize::from(cell.y) * map.width() + usize::from(cell.x);
+    let mut costs = vec![u32::MAX; map.width() * map.height()];
+    let mut previous = vec![None; costs.len()];
+    // Equal estimates are ordered by the remaining cost and then by the cell, so every machine finds the same path.
+    let entry = |cell: Cell, cost: u32| {
+        let remaining = remaining_cost(cell, to);
+        Reverse((cost + remaining, remaining, cell.y, cell.x))
+    };
+
+    let mut goal = from;
+    let mut open = BinaryHeap::from([entry(from, 0)]);
+    costs[index(from)] = 0;
+    while let Some(Reverse((estimate, remaining, y, x))) = open.pop() {
+        let cell = Cell { x, y };
+        let cost = costs[index(cell)];
+        if estimate > cost + remaining {
+            // A cheaper way to this cell has been found since.
+            continue;
+        }
+        if distance_squared(cell, to) < distance_squared(goal, to) {
+            goal = cell;
+        }
+        if cell == to {
+            break;
+        }
+        for direction in DIRECTIONS {
+            let Some(next) = neighbour(map, kind, cell, direction) else {
+                continue;
+            };
+            let is_diagonal = next.x != cell.x && next.y != cell.y;
+            let next_cost = cost
+                + if is_diagonal {
+                    DIAGONAL_COST
+                } else {
+                    STRAIGHT_COST
+                };
+            if next_cost < costs[index(next)] {
+                costs[index(next)] = next_cost;
+                previous[index(next)] = Some(cell);
+                open.push(entry(next, next_cost));
+            }
+        }
+    }
+
+    let mut path = Vec::new();
+    let mut cell = goal;
+    while let Some(before) = previous[index(cell)] {
+        path.push(cell);
+        cell = before;
+    }
+    path.reverse();
+    path
+}
+
+/// Returns the next cell in this direction if a unit can go there without cutting the corner of an obstacle.
+fn neighbour(map: &Map, kind: UnitKind, cell: Cell, (dx, dy): (i16, i16)) -> Option<Cell> {
+    let x = cell.x.checked_add_signed(dx)?;
+    let y = cell.y.checked_add_signed(dy)?;
+    let is_open = map.is_open_to(kind, Cell { x, y })
+        && map.is_open_to(kind, Cell { x, y: cell.y })
+        && map.is_open_to(kind, Cell { x: cell.x, y });
+    is_open.then_some(Cell { x, y })
+}
+
+/// Cost of the way between two cells without obstacles.
+fn remaining_cost(from: Cell, to: Cell) -> u32 {
+    let dx = u32::from(from.x.abs_diff(to.x));
+    let dy = u32::from(from.y.abs_diff(to.y));
+    let diagonal = dx.min(dy);
+    diagonal * DIAGONAL_COST + (dx.max(dy) - diagonal) * STRAIGHT_COST
+}
+
+fn distance_squared(from: Cell, to: Cell) -> u32 {
+    u32::from(from.x.abs_diff(to.x)).pow(2) + u32::from(from.y.abs_diff(to.y)).pow(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(rows: &[&str]) -> Map {
+        Map::from_ron(&format!("(terrain: {rows:?})")).unwrap()
+    }
+
+    /// Path of a soldier
+    fn path(map: &Map, from: (u16, u16), to: (u16, u16)) -> Vec<(u16, u16)> {
+        find_path(map, UnitKind::Wehrpflichtiger, from.into(), to.into())
+            .into_iter()
+            .map(|cell| (cell.x, cell.y))
+            .collect()
+    }
+
+    #[test]
+    fn goes_straight_and_diagonally_over_open_ground() {
+        let map = map(&["....", "....", "...."]);
+
+        assert_eq!(path(&map, (0, 1), (3, 1)), [(1, 1), (2, 1), (3, 1)]);
+        assert_eq!(path(&map, (0, 0), (2, 2)), [(1, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn walks_around_rock_and_water_without_cutting_corners() {
+        for obstacle in ["#", "~"] {
+            let middle = format!(".{}.", obstacle.repeat(2));
+            let map = map(&["....", &middle, "...."]);
+
+            assert_eq!(
+                path(&map, (1, 0), (1, 2)),
+                [(0, 0), (0, 1), (0, 2), (1, 2)],
+                "{obstacle}"
+            );
+        }
+    }
+
+    #[test]
+    fn uses_bridges() {
+        let map = map(&["....", "~~~=", "...."]);
+
+        assert_eq!(
+            path(&map, (0, 0), (0, 2)),
+            [
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (3, 1),
+                (3, 2),
+                (2, 2),
+                (1, 2),
+                (0, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn goes_to_the_closest_cell_if_the_goal_cannot_be_reached() {
+        let map = map(&["....~..", "....~#.", "....~.."]);
+
+        // Behind the water, in the water and on the rock.
+        for to in [(6, 1), (4, 1), (5, 1)] {
+            assert_eq!(path(&map, (1, 1), to), [(2, 1), (3, 1)], "{to:?}");
+        }
+        assert!(path(&map, (3, 1), (6, 1)).is_empty());
+    }
+
+    #[test]
+    fn vehicles_take_the_long_way_if_a_gap_is_too_narrow() {
+        // The bridge in the west is one cell wide, the one in the east three cells.
+        let map = map(&[
+            ".........",
+            ".........",
+            "~=~~~===~",
+            ".........",
+            ".........",
+        ]);
+        let crossing = |kind| {
+            let path = find_path(&map, kind, (1, 0).into(), (1, 4).into());
+            assert_eq!(path.last(), Some(&Cell { x: 1, y: 4 }), "{kind:?}");
+            path.iter().find(|cell| cell.y == 2).map(|cell| cell.x)
+        };
+
+        assert_eq!(crossing(UnitKind::Raketentrupp), Some(1));
+        assert_eq!(crossing(UnitKind::Spitzmaus), Some(6));
+    }
+
+    /// The expected costs come from a separate implementation in Python.
+    #[test]
+    fn finds_a_shortest_path_between_the_bases_of_the_first_map() {
+        let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
+        let (from, to) = (Cell { x: 16, y: 18 }, Cell { x: 111, y: 109 });
+
+        for (kind, expected_cost) in [(UnitKind::Wehrpflichtiger, 1458), (UnitKind::Hamster, 1470)]
+        {
+            let path = find_path(&map, kind, from, to);
+            assert_eq!(path.last(), Some(&to), "{kind:?}");
+            let mut cost = 0;
+            let mut cell = from;
+            for next in path {
+                assert!(map.is_open_to(kind, next), "{kind:?}: {next}");
+                assert!(
+                    next.x.abs_diff(cell.x) <= 1 && next.y.abs_diff(cell.y) <= 1,
+                    "{kind:?}: {cell} to {next}"
+                );
+                cost += remaining_cost(cell, next);
+                cell = next;
+            }
+            assert_eq!(cost, expected_cost, "{kind:?}");
+        }
+    }
+}

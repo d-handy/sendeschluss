@@ -1,13 +1,19 @@
 //! State of a match and the step that advances it.
 
+use std::collections::VecDeque;
+
 use fixed::types::I32F32;
 
 use crate::checksum::checksum;
 use crate::map::{Cell, Map};
+use crate::path::find_path;
 use crate::random::Random;
 use crate::units::{Side, UnitKind, UnitRules};
 
 pub const STEPS_PER_SECOND: u32 = 20;
+
+/// Further searches wait for the next step, so that orders to a large group do not hold up the game.
+pub const PATH_SEARCHES_PER_STEP: usize = 8;
 
 /// A point on the map in cells. The centre of cell (0, 0) is (0.5, 0.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,15 +31,10 @@ impl Position {
         }
     }
 
-    fn moved_towards(self, target: Self, step: I32F32) -> Self {
-        let (dx, dy) = (target.x - self.x, target.y - self.y);
-        let distance = length(dx, dy);
-        if distance <= step {
-            return target;
-        }
-        Self {
-            x: self.x + dx * step / distance,
-            y: self.y + dy * step / distance,
+    pub fn cell(self) -> Cell {
+        Cell {
+            x: self.x.to_num(),
+            y: self.y.to_num(),
         }
     }
 }
@@ -53,7 +54,32 @@ pub struct Unit {
     pub side: Side,
     pub kind: UnitKind,
     pub position: Position,
-    pub target: Option<Position>,
+    /// Cells that the unit still has to pass, the next one first.
+    path: VecDeque<Cell>,
+}
+
+impl Unit {
+    pub fn is_moving(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    /// Moves along the path by a distance in cells.
+    fn drive(&mut self, mut distance: I32F32) {
+        while let Some(&next) = self.path.front() {
+            let target = Position::centre_of(next);
+            let (dx, dy) = (target.x - self.position.x, target.y - self.position.y);
+            let to_target = length(dx, dy);
+            if to_target > distance {
+                self.position.x += dx * distance / to_target;
+                self.position.y += dy * distance / to_target;
+                return;
+            }
+            self.position = target;
+            self.path.pop_front();
+            // Without the rest, units would lose time at every cell.
+            distance -= to_target;
+        }
+    }
 }
 
 /// The only way to influence a running match, for players and the computer opponent alike.
@@ -68,6 +94,8 @@ struct State {
     step: u32,
     random: Random,
     units: Vec<Unit>,
+    /// Units that wait for a path to a cell, in the order of their commands.
+    path_requests: VecDeque<(UnitId, Cell)>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,7 +115,7 @@ impl Simulation {
                 side: start.side,
                 kind: start.unit,
                 position: Position::centre_of(start.cell),
-                target: None,
+                path: VecDeque::new(),
             })
             .collect();
         Self {
@@ -97,6 +125,7 @@ impl Simulation {
                 step: 0,
                 random: Random::new(seed),
                 units,
+                path_requests: VecDeque::new(),
             },
         }
     }
@@ -106,14 +135,9 @@ impl Simulation {
         for command in commands {
             self.apply(*command);
         }
+        self.search_paths();
         for unit in &mut self.state.units {
-            if let Some(target) = unit.target {
-                let speed = self.rules.values(unit.kind).speed_cells_per_step();
-                unit.position = unit.position.moved_towards(target, speed);
-                if unit.position == target {
-                    unit.target = None;
-                }
-            }
+            unit.drive(self.rules.values(unit.kind).speed_cells_per_step());
         }
         self.state.step += 1;
     }
@@ -125,10 +149,33 @@ impl Simulation {
                 if self.map.terrain(to.x.into(), to.y.into()).is_none() {
                     return;
                 }
-                if let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) {
-                    unit.target = Some(Position::centre_of(to));
+                if !self.state.units.iter().any(|u| u.id == unit) {
+                    return;
+                }
+                let requests = &mut self.state.path_requests;
+                // A new command to a waiting unit keeps its place in the queue.
+                match requests.iter_mut().find(|(waiting, _)| *waiting == unit) {
+                    Some((_, goal)) => *goal = to,
+                    None => requests.push_back((unit, to)),
                 }
             }
+        }
+    }
+
+    fn search_paths(&mut self) {
+        for _ in 0..PATH_SEARCHES_PER_STEP {
+            let Some((id, goal)) = self.state.path_requests.pop_front() else {
+                return;
+            };
+            let Some(unit) = self.state.units.iter_mut().find(|unit| unit.id == id) else {
+                continue;
+            };
+            // A moving unit first reaches the next cell, because paths lead from centre to centre.
+            unit.path.truncate(1);
+            let start = unit.path.front().copied();
+            let start = start.unwrap_or(unit.position.cell());
+            unit.path
+                .extend(find_path(&self.map, unit.kind, start, goal));
         }
     }
 
@@ -187,8 +234,7 @@ mod tests {
 
     #[test]
     fn unit_covers_the_same_distance_in_every_direction() {
-        // A 3-4-5 triangle, so the exact position after one step is known.
-        for (x, y, dx, dy) in [(4, 5, "0.06", "0.08"), (6, 1, "0.1", "0")] {
+        for (x, y, dx, dy) in [(5, 5, "0.0707107", "0.0707107"), (6, 1, "0.1", "0")] {
             let mut simulation = simulation();
             simulation.advance(&[move_to(x, y)]);
 
@@ -204,14 +250,61 @@ mod tests {
     fn unit_stops_exactly_at_its_target() {
         let mut simulation = simulation();
         simulation.advance(&[move_to(4, 5)]);
-        // Five cells at two cells per second take 50 steps. One more allows for rounding.
-        for _ in 0..50 {
+        // Three diagonal cells and a straight one are 5.24 cells. At 0.1 cells per step, they take 53 steps.
+        for _ in 1..52 {
             simulation.advance(&[]);
         }
+        assert!(simulation.units()[0].is_moving());
+        simulation.advance(&[]);
 
         let unit = &simulation.units()[0];
         assert_eq!(unit.position, Position::centre_of(Cell { x: 4, y: 5 }));
-        assert_eq!(unit.target, None);
+        assert!(!unit.is_moving());
+    }
+
+    #[test]
+    fn turns_off_at_the_next_cell_after_a_new_command() {
+        let mut simulation = simulation();
+        simulation.advance(&[move_to(6, 1)]);
+        simulation.advance(&[move_to(2, 4)]);
+        for _ in 2..15 {
+            simulation.advance(&[]);
+        }
+
+        // One cell to the east and half a cell to the south.
+        let position = simulation.units()[0].position;
+        let tolerance = I32F32::lit("0.000001");
+        assert!((position.x - I32F32::lit("2.5")).abs() < tolerance);
+        assert!((position.y - I32F32::lit("2")).abs() < tolerance);
+    }
+
+    #[test]
+    fn searches_only_a_limited_number_of_paths_per_step() {
+        const UNITS: u16 = 10;
+        let row = ".".repeat(UNITS.into());
+        let units: String = (0..UNITS)
+            .map(|x| format!("(side: Blue, unit: Spitzmaus, cell: ({x}, 0)),"))
+            .collect();
+        let map = Map::from_ron(&format!(
+            "(terrain: [{row:?}, {row:?}, {row:?}], units: [{units}])"
+        ))
+        .unwrap();
+        let mut simulation = Simulation::new(map, simulation().rules, 1);
+        let commands: Vec<_> = (0..UNITS)
+            .map(|x| Command::Move {
+                unit: UnitId(x.into()),
+                to: Cell { x, y: 2 },
+            })
+            .collect();
+        let moving = |simulation: &Simulation| {
+            let units = simulation.units().iter();
+            units.filter(|unit| unit.is_moving()).count()
+        };
+
+        simulation.advance(&commands);
+        assert_eq!(moving(&simulation), PATH_SEARCHES_PER_STEP);
+        simulation.advance(&[]);
+        assert_eq!(moving(&simulation), usize::from(UNITS));
     }
 
     #[test]
@@ -219,8 +312,10 @@ mod tests {
         let mut simulation = simulation();
         simulation.advance(&[move_to(4, 5), move_to(1, 4)]);
 
-        let target = Position::centre_of(Cell { x: 1, y: 4 });
-        assert_eq!(simulation.units()[0].target, Some(target));
+        assert_eq!(
+            simulation.units()[0].path.back(),
+            Some(&Cell { x: 1, y: 4 })
+        );
     }
 
     #[test]
@@ -232,7 +327,7 @@ mod tests {
         };
         simulation.advance(&[unknown_unit, move_to(8, 0), move_to(0, 6)]);
 
-        assert!(simulation.units().iter().all(|unit| unit.target.is_none()));
+        assert!(!simulation.units().iter().any(Unit::is_moving));
     }
 
     #[test]

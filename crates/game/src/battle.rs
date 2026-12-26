@@ -9,9 +9,8 @@ use crate::main_menu::Screen;
 
 const SEED: u64 = 1990;
 
-/// Corners of the tour, in cells from the start of the unit.
-const TOUR: [(u16, u16); 4] = [(6, 0), (6, 5), (0, 5), (0, 0)];
-const STEPS_PER_CORNER: u32 = 6 * STEPS_PER_SECOND;
+/// Way of the tour to the east and south in cells. It leads around a rock and across the western bridge.
+const TOUR: (u16, u16) = (14, 44);
 
 pub struct BattlePlugin {
     pub map: Map,
@@ -54,23 +53,24 @@ impl Battle {
         self.simulation.units()
     }
 
-    /// Sends the units of the player around a rectangle. Stands in for the orders of the player until #13.
+    /// Sends the units of the player across the bridge and back. Stands in for the orders of the player until #13.
     fn tour_commands(&self) -> Vec<Command> {
-        let step = self.simulation.step();
-        if !step.is_multiple_of(STEPS_PER_CORNER) {
-            return Vec::new();
+        let mut commands = Vec::new();
+        for unit in self.units().iter().filter(|unit| !unit.is_moving()) {
+            let Some((_, start)) = self.tourists.iter().find(|(id, _)| *id == unit.id) else {
+                continue;
+            };
+            let to = if unit.position.cell() == *start {
+                Cell {
+                    x: start.x + TOUR.0,
+                    y: start.y + TOUR.1,
+                }
+            } else {
+                *start
+            };
+            commands.push(Command::Move { unit: unit.id, to });
         }
-        let (x, y) = TOUR[(step / STEPS_PER_CORNER) as usize % TOUR.len()];
-        self.tourists
-            .iter()
-            .map(|&(unit, start)| Command::Move {
-                unit,
-                to: Cell {
-                    x: start.x + x,
-                    y: start.y + y,
-                },
-            })
-            .collect()
+        commands
     }
 }
 
