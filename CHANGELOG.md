@@ -12,3 +12,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `sim` loads terrain maps from RON text and reports the row and column of invalid cells. The first map is
   `assets/maps/manoever.ron` (#4).
 - Interface and visual design with preview screens, placeholder images and the scripts that generate them (#45).
+- `game` renders the map at 640 × 360 pixels, scaled up by whole factors, with dusk light, shadows and glowing lamps.
+  Rock forms connected massifs, and water runs in concrete canals (#5).
+- Maps can contain bridges, written as `=`. `manoever.ron` has two (#5).

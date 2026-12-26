@@ -115,7 +115,7 @@ The [interface design](design/interface.md) records colours, type, layout and li
 | Structure | Two crates: `sim` holds all game rules and does not depend on Bevy, `game` handles display and input |
 | Simulation | Deterministic, fixed-point numbers, 256 facings, stored random seed, 20 steps per second |
 | Display | Interpolates between simulation steps |
-| Map | 128 × 128 cells of 4 m, flat, rocks and water as obstacles |
+| Map | 128 × 128 cells of 4 m, flat, rocks and water as obstacles, bridges across the water |
 | Movement | A* per unit with a limited number of searches per step. A cell holds one vehicle or four infantry. |
 | Computer opponent | Build list and attack waves, using the same commands and rules as the player |
 | Controls | Left click selects, right click commands, box selection, control groups, rally points, build bar on the right, minimap |

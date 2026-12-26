@@ -8,7 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+sim = { path = "../sim" }
 
 [lints]
 workspace = true

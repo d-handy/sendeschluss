@@ -1,6 +1,7 @@
 //! Terrain maps and their RON format.
 //!
-//! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock and `~` is water.
+//! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water and `=` is a
+//! bridge over water.
 
 use std::error::Error;
 use std::fmt;
@@ -18,6 +19,7 @@ pub enum Terrain {
     Ground,
     Rock,
     Water,
+    Bridge,
 }
 
 impl Terrain {
@@ -26,6 +28,7 @@ impl Terrain {
             '.' => Some(Self::Ground),
             '#' => Some(Self::Rock),
             '~' => Some(Self::Water),
+            '=' => Some(Self::Bridge),
             _ => None,
         }
     }
@@ -172,13 +175,14 @@ mod tests {
 
     #[test]
     fn reads_every_terrain_at_its_position() {
-        let map = Map::from_ron(r##"(terrain: [".#~", "~.."])"##).unwrap();
+        let map = Map::from_ron(r##"(terrain: [".#~", "~=."])"##).unwrap();
 
         assert_eq!((map.width(), map.height()), (3, 2));
         assert_eq!(map.terrain(0, 0), Some(Terrain::Ground));
         assert_eq!(map.terrain(1, 0), Some(Terrain::Rock));
         assert_eq!(map.terrain(2, 0), Some(Terrain::Water));
         assert_eq!(map.terrain(0, 1), Some(Terrain::Water));
+        assert_eq!(map.terrain(1, 1), Some(Terrain::Bridge));
     }
 
     #[test]
