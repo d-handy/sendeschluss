@@ -30,6 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Units drive around rocks and water and use bridges. Vehicles keep one cell away from rocks and water, so only soldiers
   fit through narrow gaps. If units cannot reach their goal, they go to the closest cell that they can reach. At most
   eight paths are searched per step (#9).
+- Units no longer pass through each other. A cell holds four soldiers or one vehicle, and the cells around a vehicle stay
+  free. Blocked units wait for a second before they search for another path. Fast units slow down behind slower ones and
+  overtake them if there is room (#10).
 
 ### Changed
 
