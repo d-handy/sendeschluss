@@ -72,7 +72,7 @@ cargo test --workspace
 - `crates/sim`: game rules, without Bevy and without floating-point arithmetic
 - `crates/game`: display and input
 - `assets`: maps, fonts and placeholder images
-- `tools`: scripts that generate the placeholders and the banners
+- `tools`: scripts that generate the placeholders, the banners and the colour palette
 
 ## Licence
 

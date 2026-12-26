@@ -1,0 +1,138 @@
+"""Chooses the fixed palette of the world view and writes it as Rust code.
+
+Needs Pillow only. Every run with the same Pillow version produces the same file.
+
+    pip install pillow
+    python3 tools/palette/palette.py
+"""
+
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[2]
+SCENES = ROOT / "assets/placeholders/world"
+OUTPUT = ROOT / "crates/game/src/palette/colours.rs"
+
+SIZE = 112
+
+# Colours from docs/design/interface.md.
+SCREEN_EDGE = (0x05, 0x07, 0x0A)
+PHOSPHOR = (0x4D, 0xFF, 0x9A)
+AMBER = (0xFF, 0xB6, 0x27)
+FLIMMER = (0xFF, 0x3D, 0xCB)
+LASER = (0x5C, 0xE8, 0xFF)
+WHITE = (0xFF, 0xFF, 0xFF)
+LAMP = (0xFF, 0xD0, 0x80)
+LAMP_GLOW = [(0x9E, 0x72, 0x30), (0x7A, 0x58, 0x28)]
+
+# Paint of the team plates, from tools/placeholders/models.py.
+BLUE = (26, 87, 242)
+RED = (235, 51, 41)
+
+# Direction to the sun, its colour, the ambient light and the strength of emissive surfaces, from
+# tools/placeholders/scene.py.
+MOODS = {
+    "morning": ((0.85, -0.30, 0.42), (0.95, 0.80, 0.70), (0.42, 0.45, 0.56), 0.45),
+    "noon": ((0.25, -0.50, 0.90), (1.00, 0.97, 0.90), (0.48, 0.50, 0.54), 0.35),
+    "dusk": ((-0.85, -0.36, 0.36), (1.00, 0.60, 0.42), (0.43, 0.42, 0.60), 0.80),
+    "night": ((-0.30, -0.50, 0.80), (0.22, 0.30, 0.50), (0.17, 0.20, 0.36), 1.00),
+}
+PLATE_GLOW = 0.22
+
+# Pictures that the palette has to reproduce, with their weight. The game shows dusk so far.
+SOURCES = [
+    (ROOT / "docs/images/screenshot-map.png", 8),
+    (SCENES / "szene_daemmerung.png", 2),
+    (SCENES / "szene_mittag.png", 1),
+    (SCENES / "szene_morgen.png", 1),
+    (SCENES / "szene_nacht.png", 1),
+]
+ROUNDS = 12
+
+
+def team_plate(paint, mood, in_sun):
+    """Colour of a plate on the roof of a vehicle, lit as in the placeholder renderer."""
+    direction, sun, ambient, glow = MOODS[mood]
+    height = direction[2] / sum(axis * axis for axis in direction) ** 0.5 if in_sun else 0
+    return tuple(
+        round(min(255, channel * (ambient[i] + sun[i] * height + PLATE_GLOW * glow)))
+        for i, channel in enumerate(paint)
+    )
+
+
+def dimmed(colour, share):
+    return tuple(round(channel * share) for channel in colour)
+
+
+def distance(a, b):
+    """Must match `distance` in crates/game/src/palette/mod.rs."""
+    red, green, blue = (x - y for x, y in zip(a, b))
+    brightness = red**2 + green**2 + blue**2
+    hue = (red - green) ** 2 + (green - blue) ** 2 + (blue - red) ** 2
+    return brightness + 2 * hue
+
+
+def fixed_colours():
+    """Colours that must never be lost, whatever the pictures contain."""
+    colours = [SCREEN_EDGE, WHITE, PHOSPHOR, AMBER, LASER, dimmed(LASER, 0.6), LAMP, dimmed(AMBER, 0.6)]
+    colours += LAMP_GLOW
+    colours += [dimmed(FLIMMER, share) for share in (1, 0.75, 0.55, 0.38)]
+    colours += [team_plate(paint, mood, in_sun) for paint in (BLUE, RED) for mood in MOODS for in_sun in (True, False)]
+    return colours
+
+
+def picture_colours():
+    """Colours of the pictures in steps of 8 per channel, with their weight."""
+    weights = {}
+    for path, weight in SOURCES:
+        picture = Image.open(path).convert("RGB").resize((640, 360), Image.Resampling.NEAREST)
+        counts = {}
+        for colour in picture.getdata():
+            step = tuple(channel // 8 * 8 + 4 for channel in colour)
+            counts[step] = counts.get(step, 0) + 1
+        for colour, count in counts.items():
+            # The root keeps the wide ground from taking all the places.
+            weights[colour] = weights.get(colour, 0) + weight * count**0.5
+    return sorted(weights.items())
+
+
+def choose():
+    """Fills the places beside the fixed colours by weighted k-means."""
+    fixed = fixed_colours()
+    points = picture_colours()
+    nearest = [min(distance(colour, other) for other in fixed) for colour, _ in points]
+    palette = list(fixed)
+    while len(palette) < SIZE:
+        seed = max(range(len(points)), key=lambda i: nearest[i] * points[i][1])
+        palette.append(points[seed][0])
+        nearest = [min(old, distance(colour, palette[-1])) for old, (colour, _) in zip(nearest, points)]
+
+    for _ in range(ROUNDS):
+        sums = [[0, 0, 0, 0] for _ in palette]
+        for colour, weight in points:
+            place = min(range(SIZE), key=lambda i: distance(colour, palette[i]))
+            for axis in range(3):
+                sums[place][axis] += colour[axis] * weight
+            sums[place][3] += weight
+        for i in range(len(fixed), SIZE):
+            if sums[i][3]:
+                palette[i] = tuple(round(total / sums[i][3]) for total in sums[i][:3])
+    return palette
+
+
+def main():
+    palette = choose()
+    assert len(set(palette)) == SIZE
+    rows = ["%02X%02X%02X" % colour for colour in palette]
+    lines = ["    " + ", ".join(f"0x{value}" for value in rows[i : i + 9]) + "," for i in range(0, SIZE, 9)]
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT.write_text(
+        "//! Generated by `tools/palette/palette.py`. Do not edit.\n\n"
+        "/// Every colour that the world view may show, as 0xRRGGBB.\n"
+        f"pub const COLOURS: [u32; {SIZE}] = [\n" + "\n".join(lines) + "\n];\n"
+    )
+
+
+if __name__ == "__main__":
+    main()

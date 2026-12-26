@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `game` starts in fullscreen with the main menu. F10 leads from the battle back to the menu (#36).
 - README and documents have banners in the look of the game, screenshots and an overview page (#55).
 - The arrow keys and the screen edge move the camera over the map (#6).
+- Objects have dark outlines, and the world uses light dithering and a fixed palette of 112 colours (#52).
 
 ### Changed
 
