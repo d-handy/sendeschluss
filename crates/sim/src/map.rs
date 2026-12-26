@@ -9,6 +9,7 @@ use std::fmt;
 use ron::error::SpannedError;
 use serde::Deserialize;
 
+use crate::occupancy::are_close;
 use crate::units::{Side, UnitKind};
 
 pub const CELL_SIZE_METRES: u32 = 4;
@@ -150,6 +151,12 @@ impl Map {
             {
                 return Err(MapError::StartOccupied { cell: *cell });
             }
+            if self.start_units[..i]
+                .iter()
+                .any(|other| are_close((*unit, *cell), (other.unit, other.cell)))
+            {
+                return Err(MapError::StartCrowded { cell: *cell });
+            }
         }
         Ok(())
     }
@@ -170,6 +177,12 @@ impl Map {
             return None;
         }
         self.cells.get(y * self.width + x).copied()
+    }
+
+    pub(crate) fn cells_row_by_row(&self) -> impl Iterator<Item = Cell> {
+        // A side has at most `MAX_SIDE_CELLS` cells, so the numbers fit.
+        let (width, height) = (self.width() as u16, self.height() as u16);
+        (0..height).flat_map(move |y| (0..width).map(move |x| Cell { x, y }))
     }
 
     /// Whether units of this type can enter the cell. Nobody can leave the map.
@@ -233,6 +246,9 @@ pub enum MapError {
     StartOccupied {
         cell: Cell,
     },
+    StartCrowded {
+        cell: Cell,
+    },
 }
 
 impl fmt::Display for MapError {
@@ -271,6 +287,9 @@ impl fmt::Display for MapError {
             }
             Self::StartOccupied { cell } => {
                 write!(f, "two units start on the cell {cell}")
+            }
+            Self::StartCrowded { cell } => {
+                write!(f, "the start cell {cell} is too close to another unit")
             }
         }
     }
@@ -413,6 +432,25 @@ mod tests {
         assert_eq!(
             error_message(&map_text("Vielfrass")),
             "the start cell (1, 0) is too close to rock or water for a vehicle"
+        );
+    }
+
+    #[test]
+    fn rejects_units_that_start_too_close_to_a_vehicle() {
+        let map_text = |other, x| {
+            format!(
+                r#"(terrain: ["..."], units: [
+                    (side: Red, unit: Raketentrupp, cell: (0, 0)),
+                    (side: Red, unit: {other}, cell: ({x}, 0)),
+                ])"#
+            )
+        };
+
+        assert!(Map::from_ron(&map_text("Wehrpflichtiger", 1)).is_ok());
+        assert!(Map::from_ron(&map_text("Hamster", 2)).is_ok());
+        assert_eq!(
+            error_message(&map_text("Hamster", 1)),
+            "the start cell (1, 0) is too close to another unit"
         );
     }
 

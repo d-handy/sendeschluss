@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::checksum::checksum;
-use crate::map::{Cell, Map};
+use crate::map::{Cell, Map, StartUnit};
+use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::find_path;
 use crate::random::Random;
 use crate::units::{Side, UnitKind, UnitRules};
@@ -15,6 +16,19 @@ pub const STEPS_PER_SECOND: u32 = 20;
 /// Further searches wait for the next step, so that orders to a large group do not hold up the game.
 pub const PATH_SEARCHES_PER_STEP: usize = 8;
 
+/// Steps that a unit waits in front of an occupied cell before it searches for another path.
+const WAITING_STEPS: u32 = STEPS_PER_SECOND;
+
+/// After this many searches without getting anywhere, a unit no longer expects waiting units to drive on. This ends
+/// jams in which units wait for each other.
+const PATIENT_SEARCHES: u32 = 5;
+
+/// Steps that a unit drives behind a slower one before it searches for a way past it.
+const FOLLOWING_STEPS: u32 = STEPS_PER_SECOND;
+
+/// Cells on the path of a slower unit that an overtaking unit avoids.
+const OVERTAKING_CELLS: usize = 6;
+
 /// A point on the map in cells. The centre of cell (0, 0) is (0.5, 0.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Position {
@@ -23,7 +37,7 @@ pub struct Position {
 }
 
 impl Position {
-    fn centre_of(cell: Cell) -> Self {
+    pub(crate) fn centre_of(cell: Cell) -> Self {
         let half = I32F32::lit("0.5");
         Self {
             x: I32F32::from(cell.x) + half,
@@ -54,30 +68,157 @@ pub struct Unit {
     pub side: Side,
     pub kind: UnitKind,
     pub position: Position,
-    /// Cells that the unit still has to pass, the next one first.
+    /// Place where the unit stands, or that it is leaving.
+    pub(crate) place: Place,
+    /// Place that the unit has reserved and is driving to.
+    next: Option<Place>,
+    /// Cells that the unit still has to pass after `next`.
     path: VecDeque<Cell>,
+    goal: Option<Cell>,
+    /// Whether the unit is in the queue for a path search.
+    awaits_path: bool,
+    /// Steps since the unit was stopped by others.
+    waited_steps: u32,
+    /// Searches since the unit last reserved a place.
+    futile_searches: u32,
+    /// Speed of a slower unit ahead, in cells per step.
+    speed_limit: Option<I32F32>,
+    /// Steps since the unit began to follow slower ones.
+    following_steps: u32,
+    /// Whether the next path search looks for a way past slower units.
+    pub(crate) wants_to_overtake: bool,
 }
 
 impl Unit {
-    pub fn is_moving(&self) -> bool {
-        !self.path.is_empty()
+    fn new(id: UnitId, start: &StartUnit) -> Self {
+        let place = Place::at_start(start.unit, start.cell);
+        Self {
+            id,
+            side: start.side,
+            kind: start.unit,
+            position: place.position(),
+            place,
+            next: None,
+            path: VecDeque::new(),
+            goal: None,
+            awaits_path: false,
+            waited_steps: 0,
+            futile_searches: 0,
+            speed_limit: None,
+            following_steps: 0,
+            wants_to_overtake: false,
+        }
     }
 
-    /// Moves along the path by a distance in cells.
-    fn drive(&mut self, mut distance: I32F32) {
-        while let Some(&next) = self.path.front() {
-            let target = Position::centre_of(next);
-            let (dx, dy) = (target.x - self.position.x, target.y - self.position.y);
-            let to_target = length(dx, dy);
-            if to_target > distance {
-                self.position.x += dx * distance / to_target;
-                self.position.y += dy * distance / to_target;
-                return;
-            }
-            self.position = target;
-            self.path.pop_front();
+    /// Whether the unit still has to carry out a command, even if it is waiting at the moment.
+    pub fn is_moving(&self) -> bool {
+        self.goal.is_some()
+    }
+
+    /// Whether other units block the way.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.waited_steps > 0
+    }
+
+    /// Whether the unit still expects that waiting units will drive on.
+    pub(crate) fn is_patient(&self) -> bool {
+        self.futile_searches < PATIENT_SEARCHES
+    }
+
+    /// The cells that a unit has to avoid if it wants to overtake this one.
+    pub(crate) fn cells_ahead(&self) -> impl Iterator<Item = Cell> {
+        let path = self.path.iter().take(OVERTAKING_CELLS).copied();
+        self.places().map(|place| place.cell).chain(path)
+    }
+
+    /// The places that no other unit may use.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Place> {
+        std::iter::once(self.place).chain(self.next)
+    }
+
+    /// Moves towards the reserved place. Returns the rest of the distance if the unit arrives there.
+    fn approach(&mut self, next: Place, distance: I32F32) -> Option<I32F32> {
+        let target = next.position();
+        let (dx, dy) = (target.x - self.position.x, target.y - self.position.y);
+        let to_target = length(dx, dy);
+        if to_target > distance {
+            self.position.x += dx * distance / to_target;
+            self.position.y += dy * distance / to_target;
+            return None;
+        }
+        self.position = target;
+        self.place = next;
+        self.next = None;
+        Some(distance - to_target)
+    }
+}
+
+/// Returns the speed of the slowest unit that blocks this cell and drives slower than the unit with this index.
+fn slower_speed_ahead(
+    units: &[Unit],
+    rules: &UnitRules,
+    index: usize,
+    cell: Cell,
+) -> Option<I32F32> {
+    let speed = |unit: &Unit| rules.values(unit.kind).speed_cells_per_step();
+    let unit = &units[index];
+    units
+        .iter()
+        .filter(|other| other.is_moving() && !other.is_waiting() && speed(other) < speed(unit))
+        .filter(|other| {
+            other
+                .places()
+                .any(|place| are_close((unit.kind, cell), (other.kind, place.cell)))
+        })
+        .map(speed)
+        .min()
+}
+
+/// Moves a unit along its path by one step. It enters a cell only after it has reserved a place there.
+fn drive(units: &mut [Unit], rules: &UnitRules, index: usize) {
+    let speed = rules.values(units[index].kind).speed_cells_per_step();
+    let mut distance = units[index]
+        .speed_limit
+        .map_or(speed, |limit| limit.min(speed));
+    loop {
+        if let Some(next) = units[index].next {
             // Without the rest, units would lose time at every cell.
-            distance -= to_target;
+            match units[index].approach(next, distance) {
+                Some(rest) => distance = rest,
+                None => return,
+            }
+        }
+        let Some(&cell) = units[index].path.front() else {
+            let unit = &mut units[index];
+            unit.waited_steps = 0;
+            unit.speed_limit = None;
+            if !unit.awaits_path {
+                unit.goal = None;
+            }
+            return;
+        };
+        let Some(place) = free_place(units, index, cell) else {
+            let limit = slower_speed_ahead(units, rules, index, cell);
+            let unit = &mut units[index];
+            unit.speed_limit = limit;
+            unit.waited_steps += 1;
+            return;
+        };
+        // Looking one cell further lets the unit slow down before it would have to stop.
+        let limit = match units[index].path.get(1) {
+            Some(&cell) if free_place(units, index, cell).is_none() => {
+                slower_speed_ahead(units, rules, index, cell)
+            }
+            _ => None,
+        };
+        let unit = &mut units[index];
+        unit.next = Some(place);
+        unit.path.pop_front();
+        unit.waited_steps = 0;
+        unit.futile_searches = 0;
+        unit.speed_limit = limit;
+        if limit.is_none() {
+            unit.following_steps = 0;
         }
     }
 }
@@ -94,8 +235,8 @@ struct State {
     step: u32,
     random: Random,
     units: Vec<Unit>,
-    /// Units that wait for a path to a cell, in the order of their commands.
-    path_requests: VecDeque<(UnitId, Cell)>,
+    /// Units that need a path, in the order in which they asked for it.
+    path_requests: VecDeque<UnitId>,
 }
 
 #[derive(Clone, Debug)]
@@ -110,13 +251,7 @@ impl Simulation {
     pub fn new(map: Map, rules: UnitRules, seed: u64) -> Self {
         let units = (0..)
             .zip(map.start_units())
-            .map(|(id, start)| Unit {
-                id: UnitId(id),
-                side: start.side,
-                kind: start.unit,
-                position: Position::centre_of(start.cell),
-                path: VecDeque::new(),
-            })
+            .map(|(id, start)| Unit::new(UnitId(id), start))
             .collect();
         Self {
             map,
@@ -136,8 +271,24 @@ impl Simulation {
             self.apply(*command);
         }
         self.search_paths();
-        for unit in &mut self.state.units {
-            unit.drive(self.rules.values(unit.kind).speed_cells_per_step());
+        for index in 0..self.state.units.len() {
+            let unit = &mut self.state.units[index];
+            if unit.speed_limit.is_some() && !unit.is_waiting() {
+                unit.following_steps += 1;
+                if unit.following_steps >= FOLLOWING_STEPS && !unit.awaits_path {
+                    unit.awaits_path = true;
+                    unit.wants_to_overtake = true;
+                    unit.following_steps = 0;
+                    self.state.path_requests.push_back(unit.id);
+                }
+            }
+            drive(&mut self.state.units, &self.rules, index);
+            let unit = &mut self.state.units[index];
+            if unit.waited_steps >= WAITING_STEPS && !unit.awaits_path {
+                unit.awaits_path = true;
+                unit.futile_searches += 1;
+                self.state.path_requests.push_back(unit.id);
+            }
         }
         self.state.step += 1;
     }
@@ -149,14 +300,14 @@ impl Simulation {
                 if self.map.terrain(to.x.into(), to.y.into()).is_none() {
                     return;
                 }
-                if !self.state.units.iter().any(|u| u.id == unit) {
+                let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) else {
                     return;
-                }
-                let requests = &mut self.state.path_requests;
-                // A new command to a waiting unit keeps its place in the queue.
-                match requests.iter_mut().find(|(waiting, _)| *waiting == unit) {
-                    Some((_, goal)) => *goal = to,
-                    None => requests.push_back((unit, to)),
+                };
+                unit.goal = Some(to);
+                unit.futile_searches = 0;
+                if !unit.awaits_path {
+                    unit.awaits_path = true;
+                    self.state.path_requests.push_back(unit.id);
                 }
             }
         }
@@ -164,18 +315,23 @@ impl Simulation {
 
     fn search_paths(&mut self) {
         for _ in 0..PATH_SEARCHES_PER_STEP {
-            let Some((id, goal)) = self.state.path_requests.pop_front() else {
+            let Some(id) = self.state.path_requests.pop_front() else {
                 return;
             };
-            let Some(unit) = self.state.units.iter_mut().find(|unit| unit.id == id) else {
+            let units = &mut self.state.units;
+            let Some(index) = units.iter().position(|unit| unit.id == id) else {
                 continue;
             };
-            // A moving unit first reaches the next cell, because paths lead from centre to centre.
-            unit.path.truncate(1);
-            let start = unit.path.front().copied();
-            let start = start.unwrap_or(unit.position.cell());
-            unit.path
-                .extend(find_path(&self.map, unit.kind, start, goal));
+            let obstacles = Obstacles::for_unit(&self.map, &self.rules, units, index);
+            let unit = &mut units[index];
+            unit.awaits_path = false;
+            unit.wants_to_overtake = false;
+            unit.waited_steps = 0;
+            if let Some(goal) = unit.goal {
+                // A moving unit first reaches its reserved place.
+                let start = unit.next.unwrap_or(unit.place).cell;
+                unit.path = find_path(&self.map, unit.kind, &obstacles, start, goal).into();
+            }
         }
     }
 
@@ -204,10 +360,13 @@ mod tests {
     fn simulation() -> Simulation {
         let map = Map::from_ron(
             r#"(
-                terrain: ["........", "........", "........", "........", "........", "........"],
+                terrain: [
+                    "............", "............", "............", "............", "............",
+                    "............", "............", "............", "............", "............",
+                ],
                 units: [
                     (side: Blue, unit: Spitzmaus, cell: (1, 1)),
-                    (side: Red, unit: Hamster, cell: (1, 2)),
+                    (side: Red, unit: Hamster, cell: (1, 8)),
                 ],
             )"#,
         )
@@ -283,7 +442,7 @@ mod tests {
         const UNITS: u16 = 10;
         let row = ".".repeat(UNITS.into());
         let units: String = (0..UNITS)
-            .map(|x| format!("(side: Blue, unit: Spitzmaus, cell: ({x}, 0)),"))
+            .map(|x| format!("(side: Blue, unit: Wehrpflichtiger, cell: ({x}, 0)),"))
             .collect();
         let map = Map::from_ron(&format!(
             "(terrain: [{row:?}, {row:?}, {row:?}], units: [{units}])"
@@ -296,15 +455,18 @@ mod tests {
                 to: Cell { x, y: 2 },
             })
             .collect();
-        let moving = |simulation: &Simulation| {
-            let units = simulation.units().iter();
-            units.filter(|unit| unit.is_moving()).count()
+        let start = simulation.units().to_vec();
+        let moved = |simulation: &Simulation| {
+            let pairs = simulation.units().iter().zip(&start);
+            pairs
+                .filter(|(unit, start)| unit.position != start.position)
+                .count()
         };
 
         simulation.advance(&commands);
-        assert_eq!(moving(&simulation), PATH_SEARCHES_PER_STEP);
+        assert_eq!(moved(&simulation), PATH_SEARCHES_PER_STEP);
         simulation.advance(&[]);
-        assert_eq!(moving(&simulation), usize::from(UNITS));
+        assert_eq!(moved(&simulation), usize::from(UNITS));
     }
 
     #[test]
@@ -312,10 +474,7 @@ mod tests {
         let mut simulation = simulation();
         simulation.advance(&[move_to(4, 5), move_to(1, 4)]);
 
-        assert_eq!(
-            simulation.units()[0].path.back(),
-            Some(&Cell { x: 1, y: 4 })
-        );
+        assert_eq!(simulation.units()[0].goal, Some(Cell { x: 1, y: 4 }));
     }
 
     #[test]
@@ -325,7 +484,7 @@ mod tests {
             unit: UnitId(2),
             to: Cell { x: 4, y: 5 },
         };
-        simulation.advance(&[unknown_unit, move_to(8, 0), move_to(0, 6)]);
+        simulation.advance(&[unknown_unit, move_to(12, 0), move_to(0, 10)]);
 
         assert!(!simulation.units().iter().any(Unit::is_moving));
     }
@@ -335,7 +494,7 @@ mod tests {
         let mut simulation = simulation();
         let slow_move = Command::Move {
             unit: UnitId(1),
-            to: Cell { x: 6, y: 2 },
+            to: Cell { x: 6, y: 8 },
         };
         simulation.advance(&[move_to(6, 1), slow_move]);
 
@@ -355,7 +514,7 @@ mod tests {
         assert_eq!(simulation.units().len(), start_units.len());
         for (unit, start) in simulation.units().iter().zip(&start_units) {
             assert_eq!((unit.side, unit.kind), (start.side, start.unit));
-            assert_eq!(unit.position, Position::centre_of(start.cell));
+            assert_eq!(unit.position.cell(), start.cell);
         }
         for kind in [
             UnitKind::Hamster,
@@ -368,6 +527,204 @@ mod tests {
                 start_units.iter().any(|start| start.unit == kind),
                 "{kind:?}"
             );
+        }
+    }
+
+    fn simulation_with(rows: &[&str], units: &[(UnitKind, (u16, u16))]) -> Simulation {
+        let units: String = units
+            .iter()
+            .map(|(kind, cell)| format!("(side: Blue, unit: {kind:?}, cell: {cell:?}),"))
+            .collect();
+        let map = Map::from_ron(&format!("(terrain: {rows:?}, units: [{units}])")).unwrap();
+        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        Simulation::new(map, rules, 1)
+    }
+
+    fn order(unit: u32, to: (u16, u16)) -> Command {
+        Command::Move {
+            unit: UnitId(unit),
+            to: to.into(),
+        }
+    }
+
+    /// Runs until every unit stands and returns their cells.
+    fn cells_after(
+        simulation: &mut Simulation,
+        commands: &[Command],
+        limit: u32,
+    ) -> Vec<(u16, u16)> {
+        simulation.advance(commands);
+        for _ in 1..limit {
+            if !simulation.units().iter().any(Unit::is_moving) {
+                break;
+            }
+            simulation.advance(&[]);
+        }
+        assert!(!simulation.units().iter().any(Unit::is_moving));
+        let units = simulation.units().iter();
+        units
+            .map(|unit| unit.position.cell())
+            .map(|cell| (cell.x, cell.y))
+            .collect()
+    }
+
+    #[test]
+    fn four_soldiers_share_a_cell_and_the_fifth_stops_beside_it() {
+        let soldiers = [(1, 1), (3, 1), (5, 1), (7, 1), (9, 1)];
+        let mut simulation = simulation_with(
+            &["..........."; 8],
+            &soldiers.map(|cell| (UnitKind::Wehrpflichtiger, cell)),
+        );
+        let commands = [0, 1, 2, 3, 4].map(|unit| order(unit, (5, 5)));
+        let cells = cells_after(&mut simulation, &commands, 400);
+
+        let (inside, outside): (Vec<_>, Vec<_>) =
+            cells.into_iter().partition(|cell| *cell == (5, 5));
+        assert_eq!(inside.len(), 4);
+        assert_eq!(outside[0].0.abs_diff(5) + outside[0].1.abs_diff(5), 1);
+    }
+
+    #[test]
+    fn vehicles_drive_around_a_standing_vehicle() {
+        let mut simulation = simulation_with(
+            &["............"; 7],
+            &[(UnitKind::Spitzmaus, (1, 3)), (UnitKind::Hamster, (5, 3))],
+        );
+
+        let cells = cells_after(&mut simulation, &[order(0, (10, 3))], 100);
+        assert_eq!(cells, [(10, 3), (5, 3)]);
+    }
+
+    #[test]
+    fn vehicles_that_meet_pass_each_other_if_there_is_room() {
+        let spitzmaus = |cell| (UnitKind::Spitzmaus, cell);
+        let commands = [order(0, (10, 3)), order(1, (1, 3))];
+
+        let mut open = simulation_with(
+            &["............"; 7],
+            &[spitzmaus((1, 3)), spitzmaus((10, 3))],
+        );
+        let cells = cells_after(&mut open, &commands, 200);
+        assert_eq!(cells, [(10, 3), (1, 3)]);
+
+        // Vehicles keep away from the rocks, so only the middle row of the lane is open to them.
+        let rock = "############";
+        let lane = "............";
+        let mut narrow = simulation_with(
+            &[rock, rock, lane, lane, lane, rock],
+            &[spitzmaus((1, 3)), spitzmaus((10, 3))],
+        );
+        let cells = cells_after(&mut narrow, &commands, 300);
+        assert!(cells[0].0 < cells[1].0, "{cells:?}");
+    }
+
+    #[test]
+    fn fast_unit_follows_a_slow_one_without_stopping_at_every_cell() {
+        // Vehicles have only the middle row of this lane, so there is no way past.
+        let rock = "#".repeat(50);
+        let lane = ".".repeat(50);
+        let mut simulation = simulation_with(
+            &[&rock, &lane, &lane, &lane, &rock],
+            &[(UnitKind::Spitzmaus, (1, 2)), (UnitKind::Hamster, (4, 2))],
+        );
+        simulation.advance(&[order(1, (47, 2)), order(0, (44, 2))]);
+
+        let mut stops = 0;
+        let mut was_standing = false;
+        while simulation.units()[0].is_moving() {
+            assert!(simulation.step() < 1000);
+            let before = simulation.units()[0].position;
+            simulation.advance(&[]);
+            let fast = &simulation.units()[0];
+            let is_standing = fast.position == before;
+            stops += u32::from(is_standing && !was_standing);
+            was_standing = is_standing;
+        }
+        assert!(stops <= 2, "{stops} stops");
+    }
+
+    #[test]
+    fn fast_unit_overtakes_a_slow_one_if_there_is_room() {
+        let row = ".".repeat(50);
+        let mut simulation = simulation_with(
+            &[row.as_str(); 11],
+            &[(UnitKind::Spitzmaus, (1, 5)), (UnitKind::Hamster, (4, 5))],
+        );
+        simulation.advance(&[order(1, (45, 5)), order(0, (48, 5))]);
+        // Alone, the fast unit needs 313 steps. Behind the slow one, it would need about 900.
+        for _ in 0..450 {
+            simulation.advance(&[]);
+            assert_room(&simulation);
+        }
+
+        let [fast, slow] = [0, 1].map(|i| &simulation.units()[i]);
+        assert_eq!(fast.position.cell(), Cell { x: 48, y: 5 });
+        assert!(slow.is_moving());
+    }
+
+    /// Vehicles need a free cell around them, and at most four soldiers fit into a cell.
+    fn assert_room(simulation: &Simulation) {
+        let units = simulation.units();
+        for (i, unit) in units.iter().enumerate() {
+            for (other, place) in units[..i]
+                .iter()
+                .flat_map(|other| other.places().map(move |place| (other, place)))
+            {
+                for own in unit.places() {
+                    let apart = own.cell.x.abs_diff(place.cell.x);
+                    let apart = apart.max(own.cell.y.abs_diff(place.cell.y));
+                    let is_free = if unit.kind.is_vehicle() || other.kind.is_vehicle() {
+                        apart >= 2
+                    } else {
+                        // Each soldier has its own quarter, and a cell has only four.
+                        own != place
+                    };
+                    let step = simulation.step();
+                    assert!(is_free, "step {step}: {:?} and {:?}", unit.id, other.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn crowded_units_keep_their_distance_and_come_to_rest() {
+        const UNITS: u16 = 20;
+        const KINDS: [UnitKind; 5] = [
+            UnitKind::Hamster,
+            UnitKind::Wehrpflichtiger,
+            UnitKind::Raketentrupp,
+            UnitKind::Spitzmaus,
+            UnitKind::Vielfrass,
+        ];
+        let open = "........................";
+        let rock = "...........##...........";
+        let bridges = "~~~~~~~=====~~~~~~~====~";
+        let rows = [&[open; 8][..], &[rock; 2], &[bridges; 3], &[open; 9]].concat();
+        let units: Vec<_> = (0..UNITS)
+            .map(|i| {
+                let kind = KINDS[usize::from(i) % KINDS.len()];
+                (kind, (1 + i % 7 * 3, 1 + i / 7 * 2))
+            })
+            .collect();
+
+        for seed in 0..4 {
+            let mut simulation = simulation_with(&rows, &units);
+            let mut random = Random::new(seed);
+            let mut below = |limit: u64| random.next_u64() % limit;
+            for step in 0..1500 {
+                let command = (step % 10 == 0).then(|| {
+                    let unit = below(UNITS.into()) as u32;
+                    order(unit, (below(24) as u16, below(22) as u16))
+                });
+                simulation.advance(command.as_slice());
+                assert_room(&simulation);
+            }
+            for _ in 0..4000 {
+                simulation.advance(&[]);
+                assert_room(&simulation);
+            }
+            let restless = simulation.units().iter().filter(|unit| unit.is_moving());
+            assert_eq!(restless.count(), 0, "seed {seed}");
         }
     }
 

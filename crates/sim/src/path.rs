@@ -4,11 +4,14 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use crate::map::{Cell, Map};
+use crate::occupancy::Obstacles;
 use crate::units::UnitKind;
 
 // Whole numbers in the ratio of the side and the diagonal of a cell.
 const STRAIGHT_COST: u32 = 10;
 const DIAGONAL_COST: u32 = 14;
+/// Extra cost of a cell in which other units wait. A way around them may be ten cells longer for each such cell.
+const DELAY_COST: u32 = 100;
 
 const DIRECTIONS: [(i16, i16); 8] = [
     (0, -1),
@@ -25,8 +28,25 @@ const DIRECTIONS: [(i16, i16); 8] = [
 ///
 /// If `to` cannot be reached, the path leads to the reachable cell that is closest to it. It is empty if the unit is
 /// already there.
-pub fn find_path(map: &Map, kind: UnitKind, from: Cell, to: Cell) -> Vec<Cell> {
+pub fn find_path(
+    map: &Map,
+    kind: UnitKind,
+    obstacles: &Obstacles,
+    from: Cell,
+    to: Cell,
+) -> Vec<Cell> {
     let index = |cell: Cell| usize::from(cell.y) * map.width() + usize::from(cell.x);
+    let is_free = |cell: Cell| map.is_open_to(kind, cell) && !obstacles.is_blocked(index(cell));
+    let closest = if is_free(to) {
+        0
+    } else {
+        // Without this limit, every search for an occupied cell would visit the whole map.
+        map.cells_row_by_row()
+            .filter(|cell| is_free(*cell))
+            .map(|cell| distance_squared(cell, to))
+            .min()
+            .unwrap_or(0)
+    };
     let mut costs = vec![u32::MAX; map.width() * map.height()];
     let mut previous = vec![None; costs.len()];
     // Equal estimates are ordered by the remaining cost and then by the cell, so every machine finds the same path.
@@ -48,7 +68,7 @@ pub fn find_path(map: &Map, kind: UnitKind, from: Cell, to: Cell) -> Vec<Cell> {
         if distance_squared(cell, to) < distance_squared(goal, to) {
             goal = cell;
         }
-        if cell == to {
+        if distance_squared(cell, to) <= closest {
             break;
         }
         for direction in DIRECTIONS {
@@ -56,12 +76,18 @@ pub fn find_path(map: &Map, kind: UnitKind, from: Cell, to: Cell) -> Vec<Cell> {
                 continue;
             };
             let is_diagonal = next.x != cell.x && next.y != cell.y;
-            let next_cost = cost
+            if obstacles.is_blocked(index(next)) {
+                continue;
+            }
+            let mut next_cost = cost
                 + if is_diagonal {
                     DIAGONAL_COST
                 } else {
                     STRAIGHT_COST
                 };
+            if obstacles.is_delayed(index(next)) {
+                next_cost += DELAY_COST;
+            }
             if next_cost < costs[index(next)] {
                 costs[index(next)] = next_cost;
                 previous[index(next)] = Some(cell);
@@ -110,9 +136,13 @@ mod tests {
         Map::from_ron(&format!("(terrain: {rows:?})")).unwrap()
     }
 
+    fn path_of(map: &Map, kind: UnitKind, from: Cell, to: Cell) -> Vec<Cell> {
+        find_path(map, kind, &Obstacles::none(map, kind), from, to)
+    }
+
     /// Path of a soldier
     fn path(map: &Map, from: (u16, u16), to: (u16, u16)) -> Vec<(u16, u16)> {
-        find_path(map, UnitKind::Wehrpflichtiger, from.into(), to.into())
+        path_of(map, UnitKind::Wehrpflichtiger, from.into(), to.into())
             .into_iter()
             .map(|cell| (cell.x, cell.y))
             .collect()
@@ -181,7 +211,7 @@ mod tests {
             ".........",
         ]);
         let crossing = |kind| {
-            let path = find_path(&map, kind, (1, 0).into(), (1, 4).into());
+            let path = path_of(&map, kind, (1, 0).into(), (1, 4).into());
             assert_eq!(path.last(), Some(&Cell { x: 1, y: 4 }), "{kind:?}");
             path.iter().find(|cell| cell.y == 2).map(|cell| cell.x)
         };
@@ -198,7 +228,7 @@ mod tests {
 
         for (kind, expected_cost) in [(UnitKind::Wehrpflichtiger, 1458), (UnitKind::Hamster, 1470)]
         {
-            let path = find_path(&map, kind, from, to);
+            let path = path_of(&map, kind, from, to);
             assert_eq!(path.last(), Some(&to), "{kind:?}");
             let mut cost = 0;
             let mut cell = from;
