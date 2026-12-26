@@ -5,6 +5,7 @@
 
 pub mod checksum;
 pub mod map;
+pub mod path;
 pub mod random;
 pub mod replay;
 pub mod simulation;

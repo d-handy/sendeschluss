@@ -17,6 +17,15 @@ pub enum UnitKind {
     Vielfrass,
 }
 
+impl UnitKind {
+    pub fn is_vehicle(self) -> bool {
+        match self {
+            Self::Hamster | Self::Spitzmaus | Self::Vielfrass => true,
+            Self::Wehrpflichtiger | Self::Raketentrupp => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub enum Side {
     Blue,

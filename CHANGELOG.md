@@ -20,13 +20,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The arrow keys and the screen edge move the camera over the map (#6).
 - Objects have dark outlines, and the world uses light dithering and a fixed palette of 112 colours (#52).
 - `sim` advances the battle in 20 steps per second and changes it only through commands. Replaying the commands of a
-  match gives the same checksum after every step. Units move in a straight line for now (#7).
+  match gives the same checksum after every step (#7).
 - `assets/rules/units.ron` sets the speed of the five unit types. Map files list the units that each side starts with, and
   `manoever.ron` places one of every type per side (#8).
 - The main menu plays the march "Alte Kameraden" in a recording from the early 20th century (#63).
 - Placeholder models of the five units, built by a Blender script. Turrets, wheels and legs are separate objects (#11).
 - `game` shows the units, runs the simulation during the battle and moves the units smoothly between its steps. The units
-  of the player drive around a rectangle until they can be given orders (#12).
+  of the player drive to a point and back until they can be given orders (#12).
+- Units drive around rocks and water and use bridges. Vehicles keep one cell away from rocks and water, so only soldiers
+  fit through narrow gaps. If units cannot reach their goal, they go to the closest cell that they can reach. At most
+  eight paths are searched per step (#9).
 
 ### Changed
 

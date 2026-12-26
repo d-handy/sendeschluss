@@ -73,6 +73,8 @@ pub struct StartUnit {
 pub struct Map {
     width: usize,
     cells: Vec<Terrain>,
+    /// Whether a vehicle has room, for each cell. Stored, because a path search asks for it thousands of times.
+    vehicle_cells: Vec<bool>,
     start_units: Vec<StartUnit>,
 }
 
@@ -114,17 +116,22 @@ impl Map {
                 cells.push(terrain);
             }
         }
-        let map = Self {
+        let mut map = Self {
             width,
             cells,
+            vehicle_cells: Vec::new(),
             start_units: file.units,
         };
+        map.vehicle_cells = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| map.has_room_for_vehicle(x, y))
+            .collect();
         map.check_start_units()?;
         Ok(map)
     }
 
     fn check_start_units(&self) -> Result<(), MapError> {
-        for (i, StartUnit { cell, .. }) in self.start_units.iter().enumerate() {
+        for (i, StartUnit { unit, cell, .. }) in self.start_units.iter().enumerate() {
             let terrain = self
                 .terrain(cell.x.into(), cell.y.into())
                 .ok_or(MapError::StartOutsideMap { cell: *cell })?;
@@ -133,6 +140,9 @@ impl Map {
                     cell: *cell,
                     terrain,
                 });
+            }
+            if !self.is_open_to(*unit, *cell) {
+                return Err(MapError::StartTooNarrow { cell: *cell });
             }
             if self.start_units[..i]
                 .iter()
@@ -160,6 +170,21 @@ impl Map {
             return None;
         }
         self.cells.get(y * self.width + x).copied()
+    }
+
+    /// Whether units of this type can enter the cell. Nobody can leave the map.
+    pub fn is_open_to(&self, kind: UnitKind, cell: Cell) -> bool {
+        let (x, y) = (cell.x.into(), cell.y.into());
+        self.terrain(x, y).is_some_and(Terrain::is_passable)
+            && (!kind.is_vehicle() || self.vehicle_cells[y * self.width + x])
+    }
+
+    /// Vehicles are wider than a cell. They keep one cell away from rock and water, but not from the edge of the map.
+    fn has_room_for_vehicle(&self, x: usize, y: usize) -> bool {
+        (y.saturating_sub(1)..=y + 1)
+            .flat_map(|y| (x.saturating_sub(1)..=x + 1).map(move |x| (x, y)))
+            .filter_map(|(x, y)| self.terrain(x, y))
+            .all(Terrain::is_passable)
     }
 
     /// Units that a match starts with.
@@ -202,6 +227,9 @@ pub enum MapError {
         cell: Cell,
         terrain: Terrain,
     },
+    StartTooNarrow {
+        cell: Cell,
+    },
     StartOccupied {
         cell: Cell,
     },
@@ -234,6 +262,12 @@ impl fmt::Display for MapError {
             }
             Self::StartBlocked { cell, terrain } => {
                 write!(f, "the start cell {cell} is blocked: {terrain:?}")
+            }
+            Self::StartTooNarrow { cell } => {
+                write!(
+                    f,
+                    "the start cell {cell} is too close to rock or water for a vehicle"
+                )
             }
             Self::StartOccupied { cell } => {
                 write!(f, "two units start on the cell {cell}")
@@ -324,7 +358,7 @@ mod tests {
         let map_text = |cells: &[&str]| {
             let units: String = cells
                 .iter()
-                .map(|cell| format!("(side: Red, unit: Hamster, cell: {cell}),"))
+                .map(|cell| format!("(side: Red, unit: Raketentrupp, cell: {cell}),"))
                 .collect();
             format!(r##"(terrain: [".#~="], units: [{units}])"##)
         };
@@ -351,6 +385,35 @@ mod tests {
         ] {
             assert_eq!(error_message(&map_text(&cells)), expected);
         }
+    }
+
+    #[test]
+    fn vehicles_keep_one_cell_away_from_rock_and_water() {
+        for obstacle in ["#", "~"] {
+            let row = format!("...{obstacle}");
+            let map = Map::from_ron(&format!(r#"(terrain: ["....", "....", {row:?}])"#)).unwrap();
+            let open_cells = |kind| {
+                let cells = (0..3).flat_map(|y| (0..4).map(move |x| Cell { x, y }));
+                cells.filter(|cell| map.is_open_to(kind, *cell)).count()
+            };
+
+            assert_eq!(open_cells(UnitKind::Wehrpflichtiger), 11);
+            // The obstacle in the corner also closes the three cells beside it.
+            assert_eq!(open_cells(UnitKind::Hamster), 8);
+        }
+    }
+
+    #[test]
+    fn rejects_vehicles_that_start_beside_an_obstacle() {
+        let map_text = |unit| {
+            format!(r##"(terrain: ["..#"], units: [(side: Red, unit: {unit}, cell: (1, 0))])"##)
+        };
+
+        assert!(Map::from_ron(&map_text("Wehrpflichtiger")).is_ok());
+        assert_eq!(
+            error_message(&map_text("Vielfrass")),
+            "the start cell (1, 0) is too close to rock or water for a vehicle"
+        );
     }
 
     #[test]
