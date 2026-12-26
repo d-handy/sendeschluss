@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   match gives the same checksum after every step. Units move in a straight line for now (#7).
 - `assets/rules/units.ron` sets the speed of the five unit types. Map files list the units that each side starts with, and
   `manoever.ron` places one of every type per side (#8).
+- The main menu plays the march "Alte Kameraden" in a recording from the early 20th century (#63).
 
 ### Changed
 
