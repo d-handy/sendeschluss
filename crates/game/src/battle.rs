@@ -9,8 +9,8 @@ use crate::main_menu::Screen;
 
 const SEED: u64 = 1990;
 
-/// Way of the tour to the east and south in cells. It leads around a rock and across the western bridge.
-const TOUR: (u16, u16) = (14, 44);
+/// The side that the player commands.
+pub const PLAYER: Side = Side::Blue;
 
 pub struct BattlePlugin {
     pub map: Map,
@@ -28,24 +28,15 @@ impl Plugin for BattlePlugin {
 #[derive(Resource)]
 pub struct Battle {
     simulation: Simulation,
-    /// Units of the player and their start cells, for the tour.
-    tourists: Vec<(UnitId, Cell)>,
+    /// Orders of the player since the last step.
+    orders: Vec<Command>,
 }
 
 impl Battle {
     fn new(map: Map, rules: UnitRules) -> Self {
-        let start_units = map.start_units().to_vec();
-        let simulation = Simulation::new(map, rules, SEED);
-        let tourists = simulation
-            .units()
-            .iter()
-            .zip(start_units)
-            .filter(|(unit, _)| unit.side == Side::Blue)
-            .map(|(unit, start)| (unit.id, start.cell))
-            .collect();
         Self {
-            simulation,
-            tourists,
+            simulation: Simulation::new(map, rules, SEED),
+            orders: Vec::new(),
         }
     }
 
@@ -53,30 +44,30 @@ impl Battle {
         self.simulation.units()
     }
 
-    /// Sends the units of the player across the bridge and back. Stands in for the orders of the player until #13.
-    fn tour_commands(&self) -> Vec<Command> {
-        let mut commands = Vec::new();
-        for unit in self.units().iter().filter(|unit| !unit.is_moving()) {
-            let Some((_, start)) = self.tourists.iter().find(|(id, _)| *id == unit.id) else {
-                continue;
-            };
-            let to = if unit.position.cell() == *start {
-                Cell {
-                    x: start.x + TOUR.0,
-                    y: start.y + TOUR.1,
-                }
-            } else {
-                *start
-            };
-            commands.push(Command::Move { unit: unit.id, to });
-        }
-        commands
+    /// The cell at this point of the map, in cells, or `None` beyond the edge of the map.
+    pub fn cell_at(&self, point: Vec2) -> Option<Cell> {
+        let point = point.floor().as_ivec2();
+        let cell = Cell {
+            x: u16::try_from(point.x).ok()?,
+            y: u16::try_from(point.y).ok()?,
+        };
+        let terrain = self.simulation.map().terrain(cell.x.into(), cell.y.into());
+        terrain.map(|_| cell)
+    }
+
+    /// Sends the units to this cell and the cells around it.
+    pub fn order_move(&mut self, units: &[UnitId], to: Cell) {
+        self.orders.extend(self.simulation.group_move(units, to));
+    }
+
+    fn advance(&mut self) {
+        self.simulation.advance(&self.orders);
+        self.orders.clear();
     }
 }
 
 pub fn advance_battle(mut battle: ResMut<Battle>) {
-    let commands = battle.tour_commands();
-    battle.simulation.advance(&commands);
+    battle.advance();
 }
 
 #[cfg(test)]
@@ -88,10 +79,49 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn runs_20_steps_per_second_and_only_during_the_battle() {
+    fn first_match() -> (Map, UnitRules) {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
         let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        (map, rules)
+    }
+
+    #[test]
+    fn next_step_carries_out_an_order_once() {
+        let (map, rules) = first_match();
+        let mut battle = Battle::new(map, rules);
+        let unit = battle.units()[0].clone();
+        let cell = unit.position.cell();
+        battle.order_move(
+            &[unit.id],
+            Cell {
+                x: cell.x + 2,
+                y: cell.y,
+            },
+        );
+        assert!(!battle.units()[0].is_moving());
+
+        battle.advance();
+        assert!(battle.units()[0].is_moving());
+        assert!(battle.orders.is_empty());
+    }
+
+    #[test]
+    fn finds_cells_only_on_the_map() {
+        let (map, rules) = first_match();
+        let battle = Battle::new(map, rules);
+        for (point, cell) in [
+            ((0.0, 0.9), Some((0, 0))),
+            ((127.9, 3.5), Some((127, 3))),
+            ((-0.1, 5.0), None),
+            ((5.0, 128.0), None),
+        ] {
+            assert_eq!(battle.cell_at(point.into()), cell.map(Cell::from));
+        }
+    }
+
+    #[test]
+    fn runs_20_steps_per_second_and_only_during_the_battle() {
+        let (map, rules) = first_match();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin))
             .init_state::<Screen>()

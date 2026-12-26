@@ -40,9 +40,10 @@ impl Plugin for UnitsPlugin {
 }
 
 #[derive(Component)]
-struct DisplayedUnit {
-    id: UnitId,
-    side: Side,
+pub struct DisplayedUnit {
+    pub id: UnitId,
+    pub side: Side,
+    pub kind: UnitKind,
 }
 
 /// Position in cells, x to the east and y to the south, and heading in radians, counted anticlockwise from east.
@@ -54,7 +55,7 @@ struct Pose {
 
 /// The poses of a unit after the last two steps of the simulation.
 #[derive(Component)]
-struct Motion {
+pub struct Motion {
     before: Pose,
     now: Pose,
     /// Heading into which the unit is turning.
@@ -132,6 +133,7 @@ fn spawn_units(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetSer
             DisplayedUnit {
                 id: unit.id,
                 side: unit.side,
+                kind: unit.kind,
             },
             WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(model_path(unit.kind)))),
             transform_of(motion.now),
@@ -186,7 +188,7 @@ fn follow_simulation(battle: Res<Battle>, mut displayed: Query<(&DisplayedUnit, 
     }
 }
 
-fn place_units(time: Res<Time<Fixed>>, mut units: Query<(&Motion, &mut Transform)>) {
+pub fn place_units(time: Res<Time<Fixed>>, mut units: Query<(&Motion, &mut Transform)>) {
     for (motion, mut transform) in &mut units {
         transform.set_if_neq(transform_of(motion.between(time.overstep_fraction())));
     }

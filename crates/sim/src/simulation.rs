@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::checksum::checksum;
+use crate::group;
 use crate::map::{Cell, Map, StartUnit};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::find_path;
@@ -293,6 +294,14 @@ impl Simulation {
         self.state.step += 1;
     }
 
+    /// Commands that send several units to a common goal, each to a cell of its own.
+    pub fn group_move(&self, units: &[UnitId], to: Cell) -> Vec<Command> {
+        group::spread(&self.map, &self.state.units, units, to)
+            .into_iter()
+            .map(|(unit, to)| Command::Move { unit, to })
+            .collect()
+    }
+
     /// Ignores commands to units that no longer exist, because a unit can die between the click and this step.
     fn apply(&mut self, command: Command) {
         match command {
@@ -338,6 +347,10 @@ impl Simulation {
     /// Number of steps since the start of the match.
     pub fn step(&self) -> u32 {
         self.state.step
+    }
+
+    pub fn map(&self) -> &Map {
+        &self.map
     }
 
     pub fn units(&self) -> &[Unit] {
@@ -582,6 +595,26 @@ mod tests {
             cells.into_iter().partition(|cell| *cell == (5, 5));
         assert_eq!(inside.len(), 4);
         assert_eq!(outside[0].0.abs_diff(5) + outside[0].1.abs_diff(5), 1);
+    }
+
+    #[test]
+    fn group_comes_to_rest_in_the_cells_of_its_orders() {
+        let units = [
+            (UnitKind::Hamster, (1, 1)),
+            (UnitKind::Spitzmaus, (4, 1)),
+            (UnitKind::Vielfrass, (7, 1)),
+            (UnitKind::Wehrpflichtiger, (1, 4)),
+            (UnitKind::Raketentrupp, (4, 4)),
+        ];
+        let mut simulation = simulation_with(&["...................."; 16], &units);
+        let group = [0, 1, 2, 3, 4].map(UnitId);
+        let commands = simulation.group_move(&group, Cell { x: 13, y: 10 });
+        let cells = cells_after(&mut simulation, &commands, 1500);
+
+        assert_eq!(commands.len(), units.len());
+        for Command::Move { unit, to } in commands {
+            assert_eq!(cells[unit.0 as usize], (to.x, to.y), "{unit:?}");
+        }
     }
 
     #[test]

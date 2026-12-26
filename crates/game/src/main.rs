@@ -5,6 +5,7 @@ mod main_menu;
 mod outline;
 mod palette;
 mod pixel_view;
+mod selection;
 mod terrain;
 mod units;
 
@@ -15,14 +16,15 @@ use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
 use bevy::window::WindowMode;
 use sim::map::Map;
-use sim::units::{Side, UnitRules};
+use sim::units::UnitRules;
 
-use crate::battle::BattlePlugin;
+use crate::battle::{BattlePlugin, PLAYER};
 use crate::camera::CameraPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
 use crate::outline::OutlinePlugin;
 use crate::pixel_view::PixelViewPlugin;
+use crate::selection::SelectionPlugin;
 use crate::terrain::TerrainPlugin;
 use crate::units::UnitsPlugin;
 
@@ -58,6 +60,7 @@ fn main() -> AppExit {
             TerrainPlugin { map: map.clone() },
             BattlePlugin { map, rules },
             UnitsPlugin,
+            SelectionPlugin,
             MainMenuPlugin,
         ))
         .run()
@@ -76,11 +79,11 @@ fn load<T, E: Display>(path: &str, parse: fn(&str) -> Result<T, E>) -> Result<T,
     parse(&text).map_err(|error| format!("cannot load {path}: {error}"))
 }
 
-/// Centre of the area in which the player starts, in cells. The player has the blue side.
+/// Centre of the area in which the player starts, in cells.
 fn centre_of_own_units(map: &Map) -> Option<Vec2> {
     map.start_units()
         .iter()
-        .filter(|start| start.side == Side::Blue)
+        .filter(|start| start.side == PLAYER)
         .map(|start| Vec2::new(start.cell.x.into(), start.cell.y.into()) + 0.5)
         .map(|centre| Rect::from_corners(centre, centre))
         .reduce(|area, unit| area.union(unit))

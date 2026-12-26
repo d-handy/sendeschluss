@@ -124,7 +124,7 @@ fn remaining_cost(from: Cell, to: Cell) -> u32 {
     diagonal * DIAGONAL_COST + (dx.max(dy) - diagonal) * STRAIGHT_COST
 }
 
-fn distance_squared(from: Cell, to: Cell) -> u32 {
+pub(crate) fn distance_squared(from: Cell, to: Cell) -> u32 {
     u32::from(from.x.abs_diff(to.x)).pow(2) + u32::from(from.y.abs_diff(to.y)).pow(2)
 }
 

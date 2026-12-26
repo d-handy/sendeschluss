@@ -13,8 +13,8 @@ form for every shot fights a cult that obeys a television signal. The game is in
 
 ## Where it stands
 
-The game is at an early stage. It shows the main menu, the first map and its units, which you
-cannot command yet.
+The game is at an early stage. It shows the main menu, the first map and its units. You can
+select your units and send them across the map.
 
 | Main menu | First map |
 |---|---|
