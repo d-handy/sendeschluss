@@ -143,4 +143,19 @@
         (side: Red, unit: Wehrpflichtiger, cell: (107, 106)),
         (side: Red, unit: Raketentrupp, cell: (105, 106)),
     ],
+    // Points on the centre lines, counted in corners of cells. The second road of each pair mirrors the first one.
+    roads: [
+        (kind: Motorway, points: [
+            (32, 0), (32, 18), (32, 40), (32, 53), (32, 62), (32, 68), (38, 75), (46, 83), (47, 93), (47, 103),
+            (48, 111), (51, 119), (52, 128),
+        ]),
+        (kind: Motorway, points: [
+            (96, 128), (96, 110), (96, 88), (96, 75), (96, 66), (96, 60), (90, 53), (82, 45), (81, 35),
+            (81, 25), (80, 17), (77, 9), (76, 0),
+        ]),
+        (kind: Track, points: [(20, 20), (26, 23), (32, 25)]),
+        (kind: Track, points: [(108, 108), (102, 105), (96, 103)]),
+        (kind: Track, points: [(32, 44), (42, 44), (52, 48), (64, 51), (76, 51), (88, 53)]),
+        (kind: Track, points: [(96, 84), (86, 84), (76, 80), (64, 77), (52, 77), (40, 75)]),
+    ],
 )

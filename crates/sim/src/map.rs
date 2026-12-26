@@ -1,7 +1,8 @@
 //! Terrain maps and their RON format.
 //!
 //! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water and `=` is a
-//! bridge over water. The optional list `units` places the units that a match starts with.
+//! bridge over water. The optional list `units` places the units that a match starts with. The optional list `roads`
+//! describes roads, which are only for show.
 
 use std::error::Error;
 use std::fmt;
@@ -69,6 +70,23 @@ pub struct StartUnit {
     pub cell: Cell,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum RoadKind {
+    /// Asphalt, as wide as a bridge of eight cells.
+    Motorway,
+    /// Narrow and unpaved.
+    Track,
+}
+
+/// The course of a road. It does not change how units move.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Road {
+    pub kind: RoadKind,
+    /// Points on the centre line. They are corners of cells: (0, 0) is the corner of the map, not the centre of a cell.
+    pub points: Vec<(u16, u16)>,
+}
+
 /// A rectangular map. Cell (0, 0) is the first character of the first row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Map {
@@ -77,6 +95,7 @@ pub struct Map {
     /// Whether a vehicle has room, for each cell. Stored, because a path search asks for it thousands of times.
     vehicle_cells: Vec<bool>,
     start_units: Vec<StartUnit>,
+    roads: Vec<Road>,
 }
 
 impl Map {
@@ -85,7 +104,8 @@ impl Map {
     /// # Errors
     ///
     /// Returns a [`MapError`] if the text is not valid RON, does not describe a rectangle of known terrain with at most
-    /// [`MAX_SIDE_CELLS`] cells per side, or places a unit where it cannot stand.
+    /// [`MAX_SIDE_CELLS`] cells per side, places a unit where it cannot stand, or has a road without a course on the
+    /// map.
     pub fn from_ron(text: &str) -> Result<Self, MapError> {
         let file: MapFile = ron::from_str(text).map_err(MapError::Syntax)?;
 
@@ -122,13 +142,30 @@ impl Map {
             cells,
             vehicle_cells: Vec::new(),
             start_units: file.units,
+            roads: file.roads,
         };
         map.vehicle_cells = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
             .map(|(x, y)| map.has_room_for_vehicle(x, y))
             .collect();
         map.check_start_units()?;
+        map.check_roads()?;
         Ok(map)
+    }
+
+    fn check_roads(&self) -> Result<(), MapError> {
+        for (road, Road { points, .. }) in (1..).zip(&self.roads) {
+            if points.len() < 2 || points.windows(2).any(|ends| ends[0] == ends[1]) {
+                return Err(MapError::RoadWithoutLength { road });
+            }
+            let outside = points
+                .iter()
+                .find(|(x, y)| usize::from(*x) > self.width() || usize::from(*y) > self.height());
+            if let Some(&point) = outside {
+                return Err(MapError::RoadOutsideMap { road, point });
+            }
+        }
+        Ok(())
     }
 
     fn check_start_units(&self) -> Result<(), MapError> {
@@ -209,6 +246,10 @@ impl Map {
     pub fn start_units(&self) -> &[StartUnit] {
         &self.start_units
     }
+
+    pub fn roads(&self) -> &[Road] {
+        &self.roads
+    }
 }
 
 #[derive(Deserialize)]
@@ -217,9 +258,11 @@ struct MapFile {
     terrain: Vec<String>,
     #[serde(default)]
     units: Vec<StartUnit>,
+    #[serde(default)]
+    roads: Vec<Road>,
 }
 
-/// Rows and columns count from 1, as in a text editor.
+/// Rows, columns and roads count from 1, as in a text editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapError {
     Syntax(SpannedError),
@@ -253,6 +296,13 @@ pub enum MapError {
     },
     StartCrowded {
         cell: Cell,
+    },
+    RoadWithoutLength {
+        road: usize,
+    },
+    RoadOutsideMap {
+        road: usize,
+        point: (u16, u16),
     },
 }
 
@@ -295,6 +345,15 @@ impl fmt::Display for MapError {
             }
             Self::StartCrowded { cell } => {
                 write!(f, "the start cell {cell} is too close to another unit")
+            }
+            Self::RoadWithoutLength { road } => {
+                write!(
+                    f,
+                    "road {road} needs at least two points, and neighbours must differ"
+                )
+            }
+            Self::RoadOutsideMap { road, point } => {
+                write!(f, "road {road}: the point {point:?} is outside the map")
             }
         }
     }
@@ -460,6 +519,36 @@ mod tests {
     }
 
     #[test]
+    fn rejects_roads_without_a_course_on_the_map() {
+        let map_text = |points| {
+            format!(
+                r#"(terrain: ["...", "..."], roads: [
+                    (kind: Track, points: [(0, 0), (3, 2)]),
+                    (kind: Motorway, points: {points}),
+                ])"#
+            )
+        };
+
+        let map = Map::from_ron(&map_text("[(3, 0), (0, 2)]")).unwrap();
+        assert_eq!(map.roads()[1].points, [(3, 0), (0, 2)]);
+        let without_length = "road 2 needs at least two points, and neighbours must differ";
+        for (points, expected) in [
+            ("[(1, 1)]", without_length),
+            ("[(1, 1), (1, 1)]", without_length),
+            (
+                "[(1, 1), (4, 1)]",
+                "road 2: the point (4, 1) is outside the map",
+            ),
+            (
+                "[(1, 3), (1, 1)]",
+                "road 2: the point (1, 3) is outside the map",
+            ),
+        ] {
+            assert_eq!(error_message(&map_text(points)), expected);
+        }
+    }
+
+    #[test]
     fn names_the_position_of_a_syntax_error() {
         assert_eq!(
             error_message("(\n    terrain: [\n        5,\n    ],\n)"),
@@ -490,6 +579,18 @@ mod tests {
                 army(Side::Red).any(|red| red.unit == blue.unit && red.cell == opposite),
                 "{blue:?}"
             );
+        }
+
+        for road in map.roads() {
+            let opposite = Road {
+                kind: road.kind,
+                points: road
+                    .points
+                    .iter()
+                    .map(|&(x, y)| (128 - x, 128 - y))
+                    .collect(),
+            };
+            assert!(map.roads().contains(&opposite), "{road:?}");
         }
     }
 }
