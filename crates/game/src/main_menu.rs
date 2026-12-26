@@ -2,6 +2,7 @@
 //!
 //! Sizes are pixels of the 1920 × 1080 design. `UiScale` adapts them to the window.
 
+use bevy::audio::Volume;
 use bevy::input_focus::tab_navigation::{
     NavAction, TabGroup, TabIndex, TabNavigation, TabNavigationPlugin,
 };
@@ -41,7 +42,7 @@ impl Plugin for MainMenuPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(TabNavigationPlugin)
             .init_state::<Screen>()
-            .add_systems(OnEnter(Screen::MainMenu), spawn_menu)
+            .add_systems(OnEnter(Screen::MainMenu), (spawn_menu, start_music))
             .add_systems(
                 Update,
                 (
@@ -93,6 +94,14 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
             test_card_monitor(&fonts),
             footer(&fonts),
         ],
+    ));
+}
+
+fn start_music(mut commands: Commands, assets: Res<AssetServer>) {
+    commands.spawn((
+        DespawnOnExit(Screen::MainMenu),
+        AudioPlayer::new(assets.load("music/alte_kameraden.ogg")),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.5)),
     ));
 }
 
@@ -386,5 +395,30 @@ fn style_buttons(
 fn return_to_menu(keys: Res<ButtonInput<KeyCode>>, mut screen: ResMut<NextState<Screen>>) {
     if keys.just_pressed(KeyCode::F10) {
         screen.set(Screen::MainMenu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+
+    #[test]
+    fn music_plays_only_in_the_menu() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), StatesPlugin))
+            .init_asset::<AudioSource>()
+            .init_state::<Screen>()
+            .add_systems(OnEnter(Screen::MainMenu), start_music);
+        let mut players_on = |screen| {
+            app.insert_resource(NextState::Pending(screen));
+            app.update();
+            let mut players = app.world_mut().query::<&AudioPlayer>();
+            players.iter(app.world()).count()
+        };
+
+        assert_eq!(players_on(Screen::MainMenu), 1);
+        assert_eq!(players_on(Screen::Battle), 0);
+        assert_eq!(players_on(Screen::MainMenu), 1);
     }
 }
