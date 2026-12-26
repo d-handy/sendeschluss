@@ -12,16 +12,16 @@ const DISTANCE: f32 = 40.0;
 const START: Vec2 = Vec2::new(37.0, 47.8);
 
 /// Speed in pixels of the world view per second.
-const SPEED: f32 = 400.0;
+const SPEED: f32 = 600.0;
 
 /// Width of the strip along the window border that moves the camera, in physical pixels.
 const EDGE_WIDTH: f32 = 3.0;
 
 // The battle HUD covers this much of the view, in pixels of the world view. The camera goes past the map by the same
 // amount, so that the player can see every cell.
-const HUD_TOP: f32 = 20.0;
-const HUD_RIGHT: f32 = 114.0;
-const HUD_BOTTOM: f32 = 42.0;
+const HUD_TOP: f32 = 30.0;
+const HUD_RIGHT: f32 = 170.0;
+const HUD_BOTTOM: f32 = 63.0;
 
 pub struct CameraPlugin {
     /// Width and height of the map in cells.
