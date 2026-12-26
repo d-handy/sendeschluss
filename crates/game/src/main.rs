@@ -1,4 +1,5 @@
 mod lighting;
+mod main_menu;
 mod pixel_view;
 mod terrain;
 
@@ -7,10 +8,12 @@ use std::fs;
 
 use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
+use bevy::window::WindowMode;
 use sim::map::Map;
 
 use crate::lighting::LightingPlugin;
-use crate::pixel_view::{PixelViewPlugin, VIEW_HEIGHT, VIEW_WIDTH};
+use crate::main_menu::MainMenuPlugin;
+use crate::pixel_view::PixelViewPlugin;
 use crate::terrain::TerrainPlugin;
 
 const MAP_PATH: &str = "assets/maps/manoever.ron";
@@ -27,12 +30,17 @@ fn main() -> AppExit {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Sendeschluss".into(),
-                resolution: (VIEW_WIDTH * 2, VIEW_HEIGHT * 2).into(),
+                mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
                 ..default()
             }),
             ..default()
         }))
-        .add_plugins((PixelViewPlugin, LightingPlugin, TerrainPlugin { map }))
+        .add_plugins((
+            PixelViewPlugin,
+            LightingPlugin,
+            TerrainPlugin { map },
+            MainMenuPlugin,
+        ))
         .run()
 }
 

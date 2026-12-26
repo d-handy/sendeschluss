@@ -53,10 +53,11 @@ The placeholders have the same licence as the code.
 
 ## Fonts used in the design
 
-The fonts are not part of this package. They are loaded from Google Fonts in the mock-ups.
+Fonts with a file are part of the game. Their licence texts are next to them in `assets/fonts/`.
 
-| Font | Source | Licence |
-|---|---|---|
-| Barlow Condensed | Google Fonts | To be checked |
-| VT323 | Google Fonts | To be checked |
-| Courier Prime | Google Fonts | To be checked |
+| Font | File | Source | Licence |
+|---|---|---|---|
+| Barlow Condensed 600 | `assets/fonts/BarlowCondensed-SemiBold.ttf` | Google Fonts | `OFL-1.1` |
+| Barlow Condensed 700 italic | `assets/fonts/BarlowCondensed-BoldItalic.ttf` | Google Fonts | `OFL-1.1` |
+| VT323 | `assets/fonts/VT323-Regular.ttf` | Google Fonts | `OFL-1.1` |
+| Courier Prime | Not included yet | Google Fonts | To be checked |
