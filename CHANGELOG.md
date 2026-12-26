@@ -41,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unit can enter the other obstacles. Map files write wood as `T` and list the obstacles in `props` (#77).
 - `sim` knows health, armour and weapons of the units, and a command that lets a unit fire at an enemy in range. Damage
   depends on the weapon and the armour of the target. All values are in `assets/rules/units.ron` (#14).
+- A training ground map with separate areas for driving, obstacles, bridges and combat. `game` loads the map whose file
+  name is given on the command line (#81).
 
 ### Changed
 

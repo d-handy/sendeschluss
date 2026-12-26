@@ -9,6 +9,7 @@ mod selection;
 mod terrain;
 mod units;
 
+use std::env;
 use std::fmt::Display;
 use std::fs;
 
@@ -28,11 +29,13 @@ use crate::selection::SelectionPlugin;
 use crate::terrain::TerrainPlugin;
 use crate::units::UnitsPlugin;
 
-const MAP_PATH: &str = "assets/maps/manoever.ron";
+/// Name of the map file that is loaded if the command line names none.
+const DEFAULT_MAP: &str = "manoever";
 const UNIT_RULES_PATH: &str = "assets/rules/units.ron";
 
 fn main() -> AppExit {
-    let (map, rules) = match load_match() {
+    let map_name = env::args().nth(1);
+    let (map, rules) = match load_match(map_name.as_deref().unwrap_or(DEFAULT_MAP)) {
         Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("{error}");
@@ -66,9 +69,9 @@ fn main() -> AppExit {
         .run()
 }
 
-fn load_match() -> Result<(Map, UnitRules), String> {
+fn load_match(map_name: &str) -> Result<(Map, UnitRules), String> {
     Ok((
-        load(MAP_PATH, Map::from_ron)?,
+        load(&format!("assets/maps/{map_name}.ron"), Map::from_ron)?,
         load(UNIT_RULES_PATH, UnitRules::from_ron)?,
     ))
 }
@@ -88,4 +91,23 @@ fn centre_of_own_units(map: &Map) -> Option<Vec2> {
         .map(|centre| Rect::from_corners(centre, centre))
         .reduce(|area, unit| area.union(unit))
         .map(|area| area.center())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_maps_by_the_name_of_their_file() {
+        for name in [DEFAULT_MAP, "truppenuebungsplatz"] {
+            if let Err(error) = load_match(name) {
+                panic!("{error}");
+            }
+        }
+        let error = load_match("mondbasis").unwrap_err();
+        assert!(
+            error.starts_with("cannot load assets/maps/mondbasis.ron: "),
+            "{error}"
+        );
+    }
 }
