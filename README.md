@@ -1,7 +1,37 @@
+![Sendeschluss: real-time strategy, Germany 1999](docs/images/banner.png)
+
 # Sendeschluss
 
-A retro real-time strategy game set in Germany in 1999, written in Rust with Bevy. So far it shows the main
-menu and the first map. The [game concept](docs/concept.md) describes the setting, version 1 and the milestones.
+[![CI](https://github.com/d-handy/sendeschluss/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/d-handy/sendeschluss/actions/workflows/ci.yml)
+
+A retro real-time strategy game in the style of the 1990s classics, written in Rust with Bevy. A Bundeswehr that needs a
+form for every shot fights a cult that obeys a television signal. The game is in German.
+
+> „Ihre Basis wird angegriffen. Der Vorgang wird geprüft.“
+>
+> Stabsfeldwebel Kniffka
+
+## Where it stands
+
+The game is at an early stage. It shows the main menu and the first map; there are no units yet.
+
+| Main menu | First map |
+|---|---|
+| ![Main menu with the title, four buttons and a test card](docs/images/screenshot-menu.png) | ![Map at dusk with a bridge over a canal](docs/images/screenshot-map.png) |
+
+This mock-up shows where version 1 is heading:
+
+![Mock-up of a battle with a base, tanks, glowing crystals and the build bar](docs/design/screens/01-battle-hud-a.jpg)
+
+The [milestones](https://github.com/d-handy/sendeschluss/milestones) show the progress:
+
+1. Window, map, camera
+2. Selecting and moving units
+3. Combat
+4. Harvesting Flimmer
+5. Construction and power
+6. Computer opponent, victory and defeat
+7. Announcer, sound, polish
 
 ## Build and run
 
@@ -12,9 +42,25 @@ You need Rust 1.97.1 or newer. On Ubuntu, Bevy also needs the development packag
 cargo run -p game
 ```
 
-The first build compiles Bevy with optimisations and takes much longer than later ones.
+The first build compiles Bevy with optimisations and takes much longer than later ones. The game starts in fullscreen.
 
-## Checks
+## Controls
+
+| Input | Effect |
+|---|---|
+| Mouse, or arrow keys and Enter | Choose a menu entry |
+| F10 | Return from the battle to the menu |
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Game concept](docs/concept.md) | Setting, characters, version 1 and technology |
+| [Interface design](docs/design/interface.md) | Colours, type, layout and previews of every screen |
+| [Asset list](docs/design/asset-list.md) | Source and licence of every asset |
+| [Changelog](CHANGELOG.md) | What has changed |
+
+## Development
 
 ```bash
 cargo fmt --check
@@ -22,10 +68,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-## Layout
-
 - `crates/sim`: game rules, without Bevy and without floating-point arithmetic
 - `crates/game`: display and input
+- `assets`: maps, fonts and placeholder images
+- `tools`: scripts that generate the placeholders and the banners
 
 ## Licence
 

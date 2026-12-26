@@ -1,3 +1,5 @@
+![Game concept](images/banner-concept.png)
+
 # Sendeschluss: game concept
 
 "Sendeschluss" (German for the end of the broadcast day) is a working title. We have not checked whether the name is

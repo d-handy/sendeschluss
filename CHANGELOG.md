@@ -16,3 +16,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Rock forms connected massifs, and water runs in concrete canals (#5).
 - Maps can contain bridges, written as `=`. `manoever.ron` has two (#5).
 - `game` starts in fullscreen with the main menu. F10 leads from the battle back to the menu (#36).
+- README and documents have banners in the look of the game, screenshots and an overview page (#55).
