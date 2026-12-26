@@ -47,11 +47,19 @@ impl Plugin for UnitsPlugin {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct DisplayedUnit {
     pub id: UnitId,
     pub side: Side,
     pub kind: UnitKind,
+}
+
+/// Replaces [`DisplayedUnit`] once the simulation has removed the unit, so nobody can select or attack it any more.
+#[derive(Component)]
+pub struct Destroyed {
+    pub unit: DisplayedUnit,
+    /// Steps since then
+    pub steps: usize,
 }
 
 /// Position in cells, x to the east and y to the south, and directions in radians, counted anticlockwise from east.
@@ -82,7 +90,7 @@ pub struct Motion {
 }
 
 impl Motion {
-    fn at_rest(position: Vec2, heading: f32) -> Self {
+    pub fn at_rest(position: Vec2, heading: f32) -> Self {
         let pose = Pose {
             position,
             heading,
@@ -117,6 +125,14 @@ impl Motion {
         self.now = average(&self.steps);
     }
 
+    /// Lets the unit come to rest at its last pose.
+    pub fn hold(&mut self) {
+        self.steps.rotate_left(1);
+        self.steps[AVERAGED_STEPS - 1] = self.steps[AVERAGED_STEPS - 2];
+        self.before = self.now;
+        self.now = average(&self.steps);
+    }
+
     /// Pose between the last two steps. `fraction` runs from 0 to 1 until the next step.
     fn between(&self, fraction: f32) -> Pose {
         Pose {
@@ -124,6 +140,33 @@ impl Motion {
             heading: self.before.heading.lerp(self.now.heading, fraction),
             turret: self.before.turret.lerp(self.now.turret, fraction),
         }
+    }
+
+    /// Point at which shots leave the weapon. `fraction` as in [`Motion::between`].
+    pub fn muzzle(&self, kind: UnitKind, fraction: f32) -> Vec3 {
+        let pose = self.between(fraction);
+        // Measured in the models, which look to +X.
+        let on_hull = match kind {
+            UnitKind::Hamster => Vec3::ZERO,
+            UnitKind::Wehrpflichtiger => Vec3::new(0.46, 0.46, -0.14),
+            UnitKind::Raketentrupp => Vec3::new(0.63, 0.66, -0.21),
+            UnitKind::Spitzmaus => Vec3::new(0.36, 0.78, 0.0),
+            UnitKind::Vielfrass => {
+                let pivot = Vec3::new(-0.08, 0.56, 0.0);
+                pivot + turret_rotation(pose) * Vec3::new(1.42, 0.10, 0.0)
+            }
+        };
+        transform_of(pose).transform_point(on_hull)
+    }
+
+    /// Place of the unit on the ground. `fraction` as in [`Motion::between`].
+    pub fn foot(&self, fraction: f32) -> Vec3 {
+        transform_of(self.between(fraction)).translation
+    }
+
+    /// Point at which shots hit the unit. `fraction` as in [`Motion::between`].
+    pub fn centre(&self, fraction: f32) -> Vec3 {
+        self.foot(fraction) + 0.4 * Vec3::Y
     }
 }
 
@@ -265,8 +308,8 @@ fn find_turret(
     }
 }
 
-/// Moves the units and removes the destroyed ones.
-fn follow_simulation(
+/// Moves the units and marks the destroyed ones.
+pub fn follow_simulation(
     mut commands: Commands,
     battle: Res<Battle>,
     mut displayed: Query<(Entity, &DisplayedUnit, &mut Motion)>,
@@ -280,7 +323,13 @@ fn follow_simulation(
                 unit.turret.map(in_radians),
             );
         } else {
-            commands.entity(entity).despawn();
+            commands
+                .entity(entity)
+                .remove::<DisplayedUnit>()
+                .insert(Destroyed {
+                    unit: *shown,
+                    steps: 0,
+                });
         }
     }
 }
@@ -420,7 +469,25 @@ mod tests {
     }
 
     #[test]
-    fn removes_units_that_the_simulation_no_longer_has() {
+    fn muzzle_follows_the_hull_or_the_turret() {
+        let mut motion = Motion::at_rest(Vec2::new(4.0, 6.0), 0.0);
+        let south = in_radians(Angle(0x4000));
+        for _ in 0..20 {
+            motion.step_to(Vec2::new(4.0, 6.0), None, Some(south));
+        }
+        // The hull still looks to the east.
+        for (kind, expected) in [
+            (UnitKind::Spitzmaus, Vec3::new(4.36, 0.78, 6.0)),
+            (UnitKind::Vielfrass, Vec3::new(3.92, 0.66, 7.42)),
+        ] {
+            let muzzle = motion.muzzle(kind, 1.0);
+            // Units stand on whole pixels.
+            assert!(muzzle.distance(expected) < 0.03, "{kind:?}: {muzzle}");
+        }
+    }
+
+    #[test]
+    fn marks_units_that_the_simulation_no_longer_has() {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
         let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
         let mut app = App::new();
@@ -437,8 +504,24 @@ mod tests {
         });
         world.run_schedule(Update);
 
-        assert!(world.get_entity(living).is_ok());
-        assert!(world.get_entity(destroyed).is_err());
+        for (entity, is_destroyed) in [(living, false), (destroyed, true)] {
+            let entity = world.entity(entity);
+            assert_eq!(entity.contains::<Destroyed>(), is_destroyed);
+            assert_eq!(entity.contains::<DisplayedUnit>(), !is_destroyed);
+        }
+    }
+
+    #[test]
+    fn destroyed_unit_comes_to_rest_and_keeps_its_turret() {
+        let mut motion = Motion::at_rest(Vec2::ZERO, 0.0);
+        let goal = Vec2::new(0.5, 0.0);
+        motion.step_to(goal, None, Some(1.0));
+        for _ in 0..AVERAGED_STEPS {
+            motion.hold();
+        }
+        let pose = motion.between(0.0);
+        assert!(pose.position.distance(goal) < TOLERANCE, "{pose:?}");
+        assert!((pose.turret - 1.0).abs() < TOLERANCE, "{pose:?}");
     }
 
     #[test]

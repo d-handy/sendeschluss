@@ -1,5 +1,7 @@
 mod battle;
 mod camera;
+mod destruction;
+mod effects;
 mod health_bars;
 mod lighting;
 mod main_menu;
@@ -24,6 +26,8 @@ use sim::units::UnitRules;
 
 use crate::battle::{BattlePlugin, PLAYER};
 use crate::camera::CameraPlugin;
+use crate::destruction::DestructionPlugin;
+use crate::effects::EffectsPlugin;
 use crate::health_bars::HealthBarsPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
@@ -69,6 +73,8 @@ fn main() -> AppExit {
             TerrainPlugin { map: map.clone() },
             BattlePlugin { map, rules },
             UnitsPlugin,
+            EffectsPlugin,
+            DestructionPlugin,
             SelectionPlugin,
             OrdersPlugin,
             HealthBarsPlugin,

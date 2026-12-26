@@ -14,7 +14,7 @@ form for every shot fights a cult that obeys a television signal. The game is in
 ## Where it stands
 
 The game is at an early stage. It shows the main menu, the first map and its units. You can
-select your units, send them across the map and attack the enemy. The shots are not visible yet.
+select your units, send them across the map and attack the enemy.
 
 | Main menu | First map |
 |---|---|
