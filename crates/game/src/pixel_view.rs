@@ -10,15 +10,17 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::window::PrimaryWindow;
 
+use crate::camera::WorldCamera;
+
 pub const VIEW_WIDTH: u32 = 640;
 pub const VIEW_HEIGHT: u32 = 360;
 pub const PIXELS_PER_CELL: u32 = 16;
 pub const CAMERA_PITCH_DEGREES: f32 = 50.0;
 
-/// Point on the ground in the centre of the view: the left bridge of the map.
-const FOCUS: Vec3 = Vec3::new(37.0, 0.0, 47.8);
-const CAMERA_DISTANCE: f32 = 40.0;
 const CAMERA_FAR: f32 = 80.0;
+
+/// Background around the world view and beyond the map.
+const SCREEN_EDGE: Color = Color::srgb_u8(0x05, 0x07, 0x0A);
 
 /// Window size for which the interface is designed.
 const INTERFACE_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
@@ -27,7 +29,8 @@ pub struct PixelViewPlugin;
 
 impl Plugin for PixelViewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_cameras)
+        app.insert_resource(ClearColor(SCREEN_EDGE))
+            .add_systems(Startup, spawn_cameras)
             .add_systems(Update, fit_view_to_window);
     }
 }
@@ -41,8 +44,7 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     target.sampler = ImageSampler::nearest();
     let target = images.add(target);
 
-    let pitch = CAMERA_PITCH_DEGREES.to_radians();
-    let towards_camera = Vec3::new(0.0, pitch.sin(), pitch.cos());
+    let camera = WorldCamera::at_start();
     let cells_per_pixel = 1.0 / PIXELS_PER_CELL as f32;
     commands.spawn((
         Camera3d::default(),
@@ -59,8 +61,8 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             far: CAMERA_FAR,
             ..OrthographicProjection::default_3d()
         }),
-        Transform::from_translation(FOCUS + towards_camera * CAMERA_DISTANCE)
-            .looking_at(FOCUS, Vec3::Y),
+        camera.transform(),
+        camera,
         // Smoothed edges and tone mapping would blur the pixels and shift the colours of the design.
         Msaa::Off,
         Tonemapping::None,
@@ -77,15 +79,7 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         },
     ));
 
-    commands.spawn((
-        Camera2d,
-        Camera {
-            clear_color: ClearColorConfig::Custom(Color::BLACK),
-            ..default()
-        },
-        IsDefaultUiCamera,
-        Msaa::Off,
-    ));
+    commands.spawn((Camera2d, IsDefaultUiCamera, Msaa::Off));
     commands.spawn((
         Node {
             width: percent(100),

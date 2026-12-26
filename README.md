@@ -49,6 +49,7 @@ The first build compiles Bevy with optimisations and takes much longer than late
 | Input | Effect |
 |---|---|
 | Mouse, or arrow keys and Enter | Choose a menu entry |
+| Arrow keys, or mouse at the screen edge | Move the camera over the map |
 | F10 | Return from the battle to the menu |
 
 ## Documentation

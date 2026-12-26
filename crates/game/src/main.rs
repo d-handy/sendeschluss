@@ -1,3 +1,4 @@
+mod camera;
 mod lighting;
 mod main_menu;
 mod pixel_view;
@@ -11,6 +12,7 @@ use bevy::prelude::*;
 use bevy::window::WindowMode;
 use sim::map::Map;
 
+use crate::camera::CameraPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
 use crate::pixel_view::PixelViewPlugin;
@@ -26,6 +28,7 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
+    let map_size = Vec2::new(map.width() as f32, map.height() as f32);
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -36,6 +39,7 @@ fn main() -> AppExit {
             ..default()
         }))
         .add_plugins((
+            CameraPlugin { map_size },
             PixelViewPlugin,
             LightingPlugin,
             TerrainPlugin { map },
