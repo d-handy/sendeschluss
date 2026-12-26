@@ -7,38 +7,75 @@ use fixed::types::I32F32;
 
 use crate::angle::Angle;
 use crate::map::CELL_SIZE_METRES;
-use crate::simulation::{Position, STEPS_PER_SECOND, Unit, UnitId, length};
+use crate::simulation::{Order, Position, STEPS_PER_SECOND, Unit, UnitId, length};
 use crate::units::{UnitRules, Weapon};
 
 /// Shortest time between two path searches of a unit that follows an enemy.
 const CHASE_STEPS: u32 = STEPS_PER_SECOND;
 
-/// Sends units after the enemies that they have been ordered to destroy, and stops them in range.
-pub(crate) fn chase(units: &mut [Unit], rules: &UnitRules, path_requests: &mut VecDeque<UnitId>) {
+/// Lets units carry out their orders. This only decides where they drive, and [`fight`] lets them fire.
+pub(crate) fn follow_orders(
+    units: &mut [Unit],
+    rules: &UnitRules,
+    path_requests: &mut VecDeque<UnitId>,
+) {
     for index in 0..units.len() {
-        let Some(enemy) = units[index].attack_order else {
-            continue;
-        };
-        let enemy = units.iter().find(|unit| unit.id == enemy);
-        let enemy_position = enemy.map(|unit| unit.position);
-        let unit = &mut units[index];
-        unit.steps_to_chase = unit.steps_to_chase.saturating_sub(1);
-        let Some(enemy_position) = enemy_position else {
-            unit.attack_order = None;
-            unit.stop();
-            continue;
-        };
-        let weapon = rules.values(unit.kind).weapon();
-        if weapon.is_some_and(|weapon| is_in_range(weapon, unit.position, enemy_position)) {
-            unit.stop();
-            continue;
+        match units[index].order {
+            Some(Order::Attack(enemy)) => chase(units, rules, index, enemy, path_requests),
+            Some(Order::AttackMove { to, is_halted }) => {
+                let is_enemy_near = rules
+                    .values(units[index].kind)
+                    .weapon()
+                    .is_some_and(|weapon| enemies_in_range(units, index, weapon).next().is_some());
+                let unit = &mut units[index];
+                if is_enemy_near {
+                    unit.stop();
+                    unit.order = Some(Order::AttackMove {
+                        to,
+                        is_halted: true,
+                    });
+                } else if is_halted {
+                    unit.head_for(to, path_requests);
+                    unit.order = Some(Order::AttackMove {
+                        to,
+                        is_halted: false,
+                    });
+                } else if !unit.is_moving() {
+                    unit.order = None;
+                }
+            }
+            None => {}
         }
-        // A unit that has come to rest too far away has no goal, so it tries again.
-        let cell = enemy_position.cell();
-        if unit.goal != Some(cell) && unit.steps_to_chase == 0 {
-            unit.steps_to_chase = CHASE_STEPS;
-            unit.head_for(cell, path_requests);
-        }
+    }
+}
+
+/// Sends a unit after the enemy that it has been ordered to destroy, and stops it in range.
+fn chase(
+    units: &mut [Unit],
+    rules: &UnitRules,
+    index: usize,
+    enemy: UnitId,
+    path_requests: &mut VecDeque<UnitId>,
+) {
+    let enemy = units.iter().find(|unit| unit.id == enemy);
+    let enemy_position = enemy.map(|unit| unit.position);
+    let unit = &mut units[index];
+    unit.steps_to_chase = unit.steps_to_chase.saturating_sub(1);
+    let Some(enemy_position) = enemy_position else {
+        unit.order = None;
+        unit.stop();
+        return;
+    };
+    let weapon = rules.values(unit.kind).weapon();
+    if weapon.is_some_and(|weapon| is_in_range(weapon, unit.position, enemy_position)) {
+        unit.stop();
+        return;
+    }
+    // A unit that has come to rest too far away has no goal, so it tries again.
+    let cell = enemy_position.cell();
+    if unit.goal != Some(cell) && unit.steps_to_chase == 0 {
+        unit.steps_to_chase = CHASE_STEPS;
+        unit.head_for(cell, path_requests);
     }
 }
 
@@ -96,20 +133,16 @@ fn choose_target(
     weapon: &Weapon,
 ) -> Option<usize> {
     let unit = &units[index];
-    if let Some(enemy) = unit.attack_order {
+    if let Some(Order::Attack(enemy)) = unit.order {
         return units.iter().position(|other| other.id == enemy);
     }
     if unit.turret.is_none() && unit.is_moving() {
         return None;
     }
-    let enemies = || {
-        units.iter().enumerate().filter(move |(_, other)| {
-            other.side != unit.side && is_in_range(weapon, unit.position, other.position)
-        })
-    };
-    let current = enemies().find(|(_, other)| Some(other.id) == unit.target);
+    let current =
+        enemies_in_range(units, index, weapon).find(|(_, other)| Some(other.id) == unit.target);
     let best = || {
-        enemies().min_by_key(|(_, other)| {
+        enemies_in_range(units, index, weapon).min_by_key(|(_, other)| {
             let values = rules.values(other.kind);
             let (from, to) = (unit.position, other.position);
             (
@@ -121,6 +154,18 @@ fn choose_target(
         })
     };
     current.or_else(best).map(|(index, _)| index)
+}
+
+/// Enemies that the unit with this index can hit from its position, each with its own index.
+fn enemies_in_range<'a>(
+    units: &'a [Unit],
+    index: usize,
+    weapon: &'a Weapon,
+) -> impl Iterator<Item = (usize, &'a Unit)> {
+    let unit = &units[index];
+    units.iter().enumerate().filter(move |(_, other)| {
+        other.side != unit.side && is_in_range(weapon, unit.position, other.position)
+    })
 }
 
 fn is_in_range(weapon: &Weapon, from: Position, to: Position) -> bool {
@@ -364,7 +409,7 @@ mod tests {
             simulation.advance(&[]);
         }
         let unit = &simulation.units()[0];
-        assert_eq!((unit.id, unit.attack_order), (UnitId(0), None));
+        assert_eq!((unit.id, unit.order), (UnitId(0), None));
         assert!(!unit.is_moving());
     }
 
@@ -421,6 +466,78 @@ mod tests {
         assert!(!unit.is_moving());
         assert!(unit.position.x < 7, "{}", unit.position.x);
         assert_eq!(unit.position, Position::centre_of(unit.position.cell()));
+    }
+
+    #[test]
+    fn attack_move_halts_for_enemies_in_range_and_then_goes_on() {
+        for kind in [Spitzmaus, Vielfrass] {
+            let mut simulation = battle(&[
+                (Side::Blue, kind, (1, 5)),
+                (Side::Red, Wehrpflichtiger, (10, 5)),
+            ]);
+            let to = Cell { x: 18, y: 5 };
+            simulation.advance(&[Command::AttackMove {
+                unit: UnitId(0),
+                to,
+            }]);
+            while simulation.units().len() == 2 {
+                assert!(simulation.step() < 500, "{kind:?}");
+                simulation.advance(&[]);
+            }
+            // The longest range is 6.5 cells, and the unit drives on to the middle of the next cell.
+            let unit = &simulation.units()[0];
+            assert!(!unit.is_moving(), "{kind:?}");
+            assert!(unit.position.x < 6, "{kind:?}: {}", unit.position.x);
+
+            while simulation.units()[0].order.is_some() {
+                assert!(simulation.step() < 1500, "{kind:?}");
+                simulation.advance(&[]);
+            }
+            assert_eq!(simulation.units()[0].position, Position::centre_of(to));
+        }
+    }
+
+    #[test]
+    fn unarmed_units_do_not_halt_on_an_attack_move() {
+        let mut simulation = battle(&[(Side::Blue, Hamster, (1, 5)), (Side::Red, Hamster, (9, 8))]);
+        let to = Cell { x: 18, y: 5 };
+        simulation.advance(&[Command::AttackMove {
+            unit: UnitId(0),
+            to,
+        }]);
+        // 17 cells at 20 steps each
+        for _ in 0..340 {
+            simulation.advance(&[]);
+        }
+        assert_eq!(simulation.units()[0].position, Position::centre_of(to));
+    }
+
+    #[test]
+    fn stop_ends_every_order_in_the_next_cell() {
+        let to = Cell { x: 16, y: 2 };
+        let unit = UnitId(0);
+        for command in [
+            move_to(0, (16, 2)),
+            attack(0, 1),
+            Command::AttackMove { unit, to },
+        ] {
+            let mut simulation = battle(&[
+                (Side::Blue, Spitzmaus, (2, 2)),
+                (Side::Red, Hamster, (18, 2)),
+            ]);
+            simulation.advance(&[command]);
+            // At 0.15 cells per step, the unit is still on its way to the first cell.
+            for _ in 0..4 {
+                simulation.advance(&[]);
+            }
+            simulation.advance(&[Command::Stop { unit }]);
+            for _ in 0..20 {
+                simulation.advance(&[]);
+            }
+            let next = Position::centre_of(Cell { x: 3, y: 2 });
+            assert_eq!(simulation.units()[0].position, next, "{command:?}");
+            assert!(!simulation.units()[0].is_moving(), "{command:?}");
+        }
     }
 
     #[test]
