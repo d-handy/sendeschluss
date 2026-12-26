@@ -23,7 +23,14 @@
         speed_cells_per_minute: 75,
         health: 420,
         armour: Heavy,
-        weapon: Some((kind: Laser, damage: 80, reload_steps: 50, range_metres: 26)),
+        weapon: Some((
+            kind: Laser,
+            damage: 80,
+            reload_steps: 50,
+            range_metres: 26,
+            // Only units with a turret can fire while they drive.
+            turret_degrees_per_second: Some(120),
+        )),
     ),
     // Share of the damage that gets through each type of armour. Fractions of a point are lost.
     damage_percent: (

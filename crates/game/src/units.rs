@@ -5,7 +5,8 @@ use std::f32::consts::{PI, TAU};
 use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
-use sim::simulation::{Position, UnitId};
+use sim::angle::Angle;
+use sim::simulation::{Position, Unit, UnitId};
 use sim::units::{Side, UnitKind};
 
 use crate::battle::{Battle, advance_battle};
@@ -15,12 +16,14 @@ use crate::outline::{DarkOutline, OutlinedMaterial};
 
 /// Name of the material that shows the side. The models have it in blue.
 const TEAM_MATERIAL: &str = "team";
+/// Name of the part of a model that turns towards the target.
+const TURRET_PART: &str = "turret";
 /// The red of `tools/placeholders/models.py`.
 const RED_TEAM: Color = Color::srgb(0.92, 0.20, 0.16);
 /// Share of its colour that a team plate emits, as in `tools/models/units.py`.
 const TEAM_GLOW: f32 = 0.22;
 
-/// A full turn takes one second. The simulation does not know headings yet, so this is only for show.
+/// A full turn takes one second. The simulation only knows the direction of turrets, so this is only for show.
 const TURN_PER_STEP: f32 = TAU / 20.0;
 
 /// Units appear at the average of their last poses. This rounds the bends of their paths, which only have eight
@@ -33,6 +36,7 @@ impl Plugin for UnitsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_units)
             .add_observer(dress_model)
+            .add_observer(find_turret)
             .add_systems(
                 FixedUpdate,
                 follow_simulation
@@ -50,11 +54,19 @@ pub struct DisplayedUnit {
     pub kind: UnitKind,
 }
 
-/// Position in cells, x to the east and y to the south, and heading in radians, counted anticlockwise from east.
+/// Position in cells, x to the east and y to the south, and directions in radians, counted anticlockwise from east.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
     position: Vec2,
     heading: f32,
+    /// Direction of the turret on the map. The same as `heading` for units without one.
+    turret: f32,
+}
+
+/// Turret of the model of this unit.
+#[derive(Component)]
+pub struct Turret {
+    unit: Entity,
 }
 
 /// Smooths the movement of a unit in the simulation.
@@ -71,7 +83,11 @@ pub struct Motion {
 
 impl Motion {
     fn at_rest(position: Vec2, heading: f32) -> Self {
-        let pose = Pose { position, heading };
+        let pose = Pose {
+            position,
+            heading,
+            turret: heading,
+        };
         Self {
             steps: [pose; AVERAGED_STEPS],
             before: pose,
@@ -80,17 +96,22 @@ impl Motion {
         }
     }
 
-    fn step_to(&mut self, position: Vec2) {
+    /// `aim` is the direction in which the whole unit aims, and `turret` that of its turret.
+    fn step_to(&mut self, position: Vec2, aim: Option<f32>, turret: Option<f32>) {
         let last = self.steps[AVERAGED_STEPS - 1];
         let way = position - last.position;
-        if way != Vec2::ZERO {
-            // The map counts y to the south, angles count to the north.
-            self.course = (-way.y).atan2(way.x);
+        if let Some(aim) = aim {
+            self.course = aim;
+        } else if way != Vec2::ZERO {
+            self.course = direction_of(way);
         }
+        let heading = turned_towards(last.heading, self.course, TURN_PER_STEP);
         self.steps.rotate_left(1);
         self.steps[AVERAGED_STEPS - 1] = Pose {
             position,
-            heading: turned_towards(last.heading, self.course),
+            heading,
+            // The simulation already limits the speed of turrets.
+            turret: turret.map_or(heading, |turret| turned_towards(last.turret, turret, PI)),
         };
         self.before = self.now;
         self.now = average(&self.steps);
@@ -101,6 +122,7 @@ impl Motion {
         Pose {
             position: self.before.position.lerp(self.now.position, fraction),
             heading: self.before.heading.lerp(self.now.heading, fraction),
+            turret: self.before.turret.lerp(self.now.turret, fraction),
         }
     }
 }
@@ -110,13 +132,35 @@ fn average(poses: &[Pose; AVERAGED_STEPS]) -> Pose {
     Pose {
         position: poses.iter().map(|pose| pose.position).sum::<Vec2>() / count,
         heading: poses.iter().map(|pose| pose.heading).sum::<f32>() / count,
+        turret: poses.iter().map(|pose| pose.turret).sum::<f32>() / count,
     }
 }
 
-/// Turns by one step in the shorter direction. The result is not wrapped, so that it can be averaged.
-fn turned_towards(heading: f32, course: f32) -> f32 {
+/// Turns in the shorter direction. The result is not wrapped, so that it can be averaged.
+fn turned_towards(heading: f32, course: f32, largest_turn: f32) -> f32 {
     let difference = (course - heading + PI).rem_euclid(TAU) - PI;
-    heading + difference.clamp(-TURN_PER_STEP, TURN_PER_STEP)
+    heading + difference.clamp(-largest_turn, largest_turn)
+}
+
+fn direction_of(way: Vec2) -> f32 {
+    // The map counts y to the south, angles count to the north.
+    (-way.y).atan2(way.x)
+}
+
+fn in_radians(angle: Angle) -> f32 {
+    // The simulation counts clockwise.
+    -f32::from(angle.0) / 65536.0 * TAU
+}
+
+/// Direction of the target if the whole unit has to turn towards it.
+fn aim_of(unit: &Unit, units: &[Unit]) -> Option<f32> {
+    if unit.turret.is_some() || unit.is_moving() {
+        return None;
+    }
+    let target = units.iter().find(|other| Some(other.id) == unit.target)?;
+    Some(direction_of(
+        in_cells(target.position) - in_cells(unit.position),
+    ))
 }
 
 fn transform_of(pose: Pose) -> Transform {
@@ -124,6 +168,11 @@ fn transform_of(pose: Pose) -> Transform {
     let position = (pose.position * pixels_per_cell()).round() / pixels_per_cell();
     Transform::from_xyz(position.x, 0.0, position.y)
         .with_rotation(Quat::from_rotation_y(pose.heading))
+}
+
+/// Rotation of the turret on its hull.
+fn turret_rotation(pose: Pose) -> Quat {
+    Quat::from_rotation_y(pose.turret - pose.heading)
 }
 
 fn in_cells(position: Position) -> Vec2 {
@@ -199,17 +248,57 @@ fn dress_model(
     }
 }
 
-fn follow_simulation(battle: Res<Battle>, mut displayed: Query<(&DisplayedUnit, &mut Motion)>) {
-    for (shown, mut motion) in &mut displayed {
-        if let Some(unit) = battle.units().iter().find(|unit| unit.id == shown.id) {
-            motion.step_to(in_cells(unit.position));
+/// Marks the turret of a loaded model.
+fn find_turret(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    names: Query<&Name>,
+) {
+    for part in children.iter_descendants(ready.entity) {
+        if names
+            .get(part)
+            .is_ok_and(|name| name.as_str() == TURRET_PART)
+        {
+            commands.entity(part).insert(Turret { unit: ready.entity });
         }
     }
 }
 
-pub fn place_units(time: Res<Time<Fixed>>, mut units: Query<(&Motion, &mut Transform)>) {
+/// Moves the units and removes the destroyed ones.
+fn follow_simulation(
+    mut commands: Commands,
+    battle: Res<Battle>,
+    mut displayed: Query<(Entity, &DisplayedUnit, &mut Motion)>,
+) {
+    let units = battle.units();
+    for (entity, shown, mut motion) in &mut displayed {
+        if let Some(unit) = units.iter().find(|unit| unit.id == shown.id) {
+            motion.step_to(
+                in_cells(unit.position),
+                aim_of(unit, units),
+                unit.turret.map(in_radians),
+            );
+        } else {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+pub fn place_units(
+    time: Res<Time<Fixed>>,
+    mut units: Query<(&Motion, &mut Transform), Without<Turret>>,
+    mut turrets: Query<(&Turret, &mut Transform)>,
+) {
+    let fraction = time.overstep_fraction();
     for (motion, mut transform) in &mut units {
-        transform.set_if_neq(transform_of(motion.between(time.overstep_fraction())));
+        transform.set_if_neq(transform_of(motion.between(fraction)));
+    }
+    for (turret, mut transform) in &mut turrets {
+        if let Ok((motion, _)) = units.get(turret.unit) {
+            let turned = transform.with_rotation(turret_rotation(motion.between(fraction)));
+            transform.set_if_neq(turned);
+        }
     }
 }
 
@@ -218,7 +307,11 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use sim::map::Map;
+    use sim::units::UnitRules;
+
     use super::*;
+    use crate::battle::BattlePlugin;
 
     const TOLERANCE: f32 = 1e-4;
 
@@ -226,7 +319,7 @@ mod tests {
     fn moves_evenly_from_one_step_to_the_next() {
         let mut motion = Motion::at_rest(Vec2::new(3.0, 5.0), 0.0);
         for step in 1..=10 {
-            motion.step_to(Vec2::new(3.0 + 0.2 * step as f32, 5.0));
+            motion.step_to(Vec2::new(3.0 + 0.2 * step as f32, 5.0), None, None);
         }
 
         // The last eight steps lead from 3.6 to 5.0, those before from 3.4 to 4.8.
@@ -241,7 +334,7 @@ mod tests {
         let goal = Vec2::new(3.2, 5.0);
         let mut motion = Motion::at_rest(Vec2::new(3.0, 5.0), 0.0);
         for _ in 0..=AVERAGED_STEPS {
-            motion.step_to(goal);
+            motion.step_to(goal, None, None);
         }
 
         assert!(motion.now.position.distance(goal) < TOLERANCE);
@@ -257,7 +350,7 @@ mod tests {
             // From east to south-east, like a path from cell to cell
             let course = if step < 20 { 0.0 } else { 45_f32.to_radians() };
             position += Vec2::from_angle(course) * 0.1;
-            motion.step_to(position);
+            motion.step_to(position, None, None);
 
             let turn = (motion.now.heading - motion.before.heading).to_degrees();
             assert!((turn - last_turn).abs() < 3.0, "step {step}: {turn}°");
@@ -283,7 +376,7 @@ mod tests {
         ] {
             let mut motion = Motion::at_rest(Vec2::ZERO, 0.3);
             for step in 1..=20 {
-                motion.step_to(way * step as f32);
+                motion.step_to(way * step as f32, None, None);
             }
             // The front of the models points to +X.
             let front = transform_of(motion.now).rotation * Vec3::X;
@@ -295,8 +388,57 @@ mod tests {
     #[test]
     fn turns_in_the_shorter_direction() {
         // From 170° to -170° it is 20° across the back, more than one step of 18°.
-        let heading = turned_towards(170_f32.to_radians(), -170_f32.to_radians());
+        let heading = turned_towards(170_f32.to_radians(), -170_f32.to_radians(), TURN_PER_STEP);
         assert!((heading - 188_f32.to_radians()).abs() < TOLERANCE);
+    }
+
+    #[test]
+    fn standing_unit_turns_towards_its_target() {
+        let place = Vec2::new(3.0, 5.0);
+        let mut motion = Motion::at_rest(place, 0.0);
+        let aim = direction_of(Vec2::new(0.0, 4.0));
+        for _ in 0..20 {
+            motion.step_to(place, Some(aim), None);
+        }
+        // To the south
+        let front = transform_of(motion.now).rotation * Vec3::X;
+        assert!(front.distance(Vec3::Z) < TOLERANCE, "{front}");
+    }
+
+    #[test]
+    fn turret_keeps_its_direction_while_the_hull_turns() {
+        let mut motion = Motion::at_rest(Vec2::ZERO, 0.0);
+        // The turret points to the south, and the unit drives to the west.
+        let turret = in_radians(Angle(0x4000));
+        for step in 1..=30 {
+            motion.step_to(Vec2::NEG_X * step as f32, None, Some(turret));
+        }
+        let hull = transform_of(motion.now).rotation;
+        assert!((hull * Vec3::X).distance(Vec3::NEG_X) < TOLERANCE);
+        let barrel = hull * turret_rotation(motion.now) * Vec3::X;
+        assert!(barrel.distance(Vec3::Z) < TOLERANCE, "{barrel}");
+    }
+
+    #[test]
+    fn removes_units_that_the_simulation_no_longer_has() {
+        let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
+        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let mut app = App::new();
+        app.add_plugins(BattlePlugin { map, rules })
+            .add_systems(Update, follow_simulation);
+        let world = app.world_mut();
+        let [living, destroyed] = [0, 99].map(|id| {
+            let unit = DisplayedUnit {
+                id: UnitId(id),
+                side: Side::Blue,
+                kind: UnitKind::Hamster,
+            };
+            world.spawn((unit, Motion::at_rest(Vec2::ZERO, 0.0))).id()
+        });
+        world.run_schedule(Update);
+
+        assert!(world.get_entity(living).is_ok());
+        assert!(world.get_entity(destroyed).is_err());
     }
 
     #[test]
@@ -304,6 +446,7 @@ mod tests {
         let pose = Pose {
             position: Vec2::new(20.123, 18.456),
             heading: 0.0,
+            turret: 0.0,
         };
         let position = transform_of(pose).translation;
         let pixels = position.xz() * pixels_per_cell();
@@ -330,5 +473,16 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+    #[test]
+    fn model_of_the_tank_has_a_turret() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let model = fs::read(assets.join(model_path(UnitKind::Vielfrass))).unwrap();
+        let name = format!("\"name\":\"{TURRET_PART}\"");
+        assert!(
+            model
+                .windows(name.len())
+                .any(|part| part == name.as_bytes())
+        );
     }
 }

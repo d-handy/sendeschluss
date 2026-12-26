@@ -50,6 +50,7 @@ impl Plugin for SelectionPlugin {
             .add_systems(
                 Update,
                 (
+                    forget_destroyed_units,
                     use_groups,
                     select_units,
                     order_units,
@@ -97,6 +98,13 @@ impl Selection {
             if !self.units.contains(&unit) {
                 self.units.push(unit);
             }
+        }
+    }
+
+    /// Removes all other units from the selection and the groups.
+    fn keep(&mut self, units: &[UnitId]) {
+        for list in self.groups.iter_mut().chain([&mut self.units]) {
+            list.retain(|unit| units.contains(unit));
         }
     }
 }
@@ -178,6 +186,11 @@ fn units_in(units: &[(UnitId, Rect)], area: Rect) -> Vec<UnitId> {
         .filter(|(_, frame)| frame.min.cmple(area.max).all() && area.min.cmple(frame.max).all())
         .map(|(id, _)| *id)
         .collect()
+}
+
+fn forget_destroyed_units(displayed: Query<&DisplayedUnit>, mut selection: ResMut<Selection>) {
+    let living: Vec<_> = displayed.iter().map(|unit| unit.id).collect();
+    selection.keep(&living);
 }
 
 fn use_groups(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection>) {
@@ -444,7 +457,10 @@ mod tests {
             .init_resource::<ViewLayout>()
             .init_resource::<Selection>()
             .init_resource::<Drag>()
-            .add_systems(Update, (use_groups, select_units).chain());
+            .add_systems(
+                Update,
+                (forget_destroyed_units, use_groups, select_units).chain(),
+            );
         let world = app.world_mut();
         world.spawn((Window::default(), PrimaryWindow));
         world.spawn(WorldCamera::at_start());
@@ -541,5 +557,24 @@ mod tests {
         assert_eq!(press(&mut app, &[KeyCode::Digit9]), [NEAR]);
         // A key without a group changes nothing.
         assert_eq!(press(&mut app, &[KeyCode::Digit1]), [NEAR]);
+    }
+    #[test]
+    fn destroyed_units_leave_the_selection_and_the_groups() {
+        let mut app = app();
+        let world = app.world_mut();
+        let mut selection = world.resource_mut::<Selection>();
+        selection.units = vec![NEAR, FAR];
+        selection.groups[4] = vec![FAR, NEAR];
+        let mut displayed = world.query::<(Entity, &DisplayedUnit)>();
+        let (destroyed, _) = displayed
+            .iter(world)
+            .find(|(_, unit)| unit.id == FAR)
+            .unwrap();
+        world.despawn(destroyed);
+        world.run_schedule(Update);
+
+        let selection = world.resource::<Selection>();
+        assert_eq!(selection.units, [NEAR]);
+        assert_eq!(selection.groups[4], [NEAR]);
     }
 }

@@ -1,40 +1,126 @@
-//! Shots and their damage.
+//! Choice of targets, pursuit, shots and their damage.
+
+use std::cmp::Reverse;
+use std::collections::VecDeque;
 
 use fixed::types::I32F32;
 
+use crate::angle::Angle;
 use crate::map::CELL_SIZE_METRES;
-use crate::simulation::{Position, Unit, length};
+use crate::simulation::{Position, STEPS_PER_SECOND, Unit, UnitId, length};
 use crate::units::{UnitRules, Weapon};
 
-/// Lets every unit fire that has a target in range and a loaded weapon, and removes destroyed units.
+/// Shortest time between two path searches of a unit that follows an enemy.
+const CHASE_STEPS: u32 = STEPS_PER_SECOND;
+
+/// Sends units after the enemies that they have been ordered to destroy, and stops them in range.
+pub(crate) fn chase(units: &mut [Unit], rules: &UnitRules, path_requests: &mut VecDeque<UnitId>) {
+    for index in 0..units.len() {
+        let Some(enemy) = units[index].attack_order else {
+            continue;
+        };
+        let enemy = units.iter().find(|unit| unit.id == enemy);
+        let enemy_position = enemy.map(|unit| unit.position);
+        let unit = &mut units[index];
+        unit.steps_to_chase = unit.steps_to_chase.saturating_sub(1);
+        let Some(enemy_position) = enemy_position else {
+            unit.attack_order = None;
+            unit.stop();
+            continue;
+        };
+        let weapon = rules.values(unit.kind).weapon();
+        if weapon.is_some_and(|weapon| is_in_range(weapon, unit.position, enemy_position)) {
+            unit.stop();
+            continue;
+        }
+        // A unit that has come to rest too far away has no goal, so it tries again.
+        let cell = enemy_position.cell();
+        if unit.goal != Some(cell) && unit.steps_to_chase == 0 {
+            unit.steps_to_chase = CHASE_STEPS;
+            unit.head_for(cell, path_requests);
+        }
+    }
+}
+
+/// Lets every unit aim, and fire if its weapon is loaded and points at a target in range. Removes destroyed units.
 ///
 /// All shots of a step hit at the same time. Otherwise, the order of the units would decide a duel.
 pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) {
     let mut damage = vec![0; units.len()];
     for index in 0..units.len() {
-        units[index].reload_steps = units[index].reload_steps.saturating_sub(1);
-        let Some(target) = units[index].target else {
-            continue;
-        };
-        let Some(target_index) = units.iter().position(|unit| unit.id == target) else {
-            // The target has been destroyed.
-            units[index].target = None;
-            continue;
-        };
-        let (unit, target) = (&units[index], &units[target_index]);
+        let unit = &units[index];
         let Some(weapon) = rules.values(unit.kind).weapon() else {
             continue;
         };
-        if unit.reload_steps > 0 || !is_in_range(weapon, unit.position, target.position) {
-            continue;
+        let target_index = choose_target(units, rules, index, weapon);
+        let target = target_index.map(|index| &units[index]);
+        let aim = target
+            .map(|target| Angle::between(unit.position, target.position).unwrap_or(unit.course));
+        let turret = unit
+            .turret
+            .zip(weapon.turret_turn_per_step())
+            .map(|(turret, turn)| turret.turned_towards(aim.unwrap_or(unit.course), turn));
+        // Units without a turret have to stand to aim.
+        let is_aimed = turret.map_or(!unit.is_moving(), |turret| aim == Some(turret));
+        let hit = target_index.zip(target).filter(|(_, target)| {
+            is_aimed
+                && unit.reload_steps <= 1
+                && is_in_range(weapon, unit.position, target.position)
+        });
+        if let Some((target_index, target)) = hit {
+            damage[target_index] += rules.damage(weapon, rules.values(target.kind).armour());
         }
-        damage[target_index] += rules.damage(weapon, rules.values(target.kind).armour());
-        units[index].reload_steps = weapon.reload_steps.get();
+        let reload_steps = if hit.is_some() {
+            weapon.reload_steps.get()
+        } else {
+            unit.reload_steps.saturating_sub(1)
+        };
+        let target = target.map(|target| target.id);
+
+        let unit = &mut units[index];
+        unit.target = target;
+        unit.turret = turret;
+        unit.reload_steps = reload_steps;
     }
     for (unit, damage) in units.iter_mut().zip(damage) {
         unit.health = unit.health.saturating_sub(damage);
     }
     units.retain(|unit| unit.health > 0);
+}
+
+/// Returns the index of the enemy at which the unit aims. It keeps its target as long as that is in range.
+fn choose_target(
+    units: &[Unit],
+    rules: &UnitRules,
+    index: usize,
+    weapon: &Weapon,
+) -> Option<usize> {
+    let unit = &units[index];
+    if let Some(enemy) = unit.attack_order {
+        return units.iter().position(|other| other.id == enemy);
+    }
+    if unit.turret.is_none() && unit.is_moving() {
+        return None;
+    }
+    let enemies = || {
+        units.iter().enumerate().filter(move |(_, other)| {
+            other.side != unit.side && is_in_range(weapon, unit.position, other.position)
+        })
+    };
+    let current = enemies().find(|(_, other)| Some(other.id) == unit.target);
+    let best = || {
+        enemies().min_by_key(|(_, other)| {
+            let values = rules.values(other.kind);
+            let (from, to) = (unit.position, other.position);
+            (
+                values.weapon().is_none(),
+                Reverse(rules.damage(weapon, values.armour())),
+                length(to.x - from.x, to.y - from.y),
+                other.id.0,
+            )
+        })
+    };
+    current.or_else(best).map(|(index, _)| index)
 }
 
 fn is_in_range(weapon: &Weapon, from: Position, to: Position) -> bool {
@@ -46,24 +132,30 @@ fn is_in_range(weapon: &Weapon, from: Position, to: Position) -> bool {
 mod tests {
     use super::*;
     use crate::map::{Cell, Map};
-    use crate::simulation::{Command, Simulation, UnitId};
+    use crate::simulation::{Command, Simulation};
     use crate::units::{Armour, Side, UnitKind};
 
     use UnitKind::{Hamster, Raketentrupp, Spitzmaus, Vielfrass, Wehrpflichtiger};
 
+    const RULES: &str = include_str!("../../../assets/rules/units.ron");
+
     fn rules() -> UnitRules {
-        UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap()
+        UnitRules::from_ron(RULES).unwrap()
     }
 
     /// A battle on open ground.
     fn battle(units: &[(Side, UnitKind, (u16, u16))]) -> Simulation {
+        battle_with(rules(), units)
+    }
+
+    fn battle_with(rules: UnitRules, units: &[(Side, UnitKind, (u16, u16))]) -> Simulation {
         let units: String = units
             .iter()
             .map(|(side, kind, cell)| format!("(side: {side:?}, unit: {kind:?}, cell: {cell:?}),"))
             .collect();
         let rows = ["...................."; 10];
         let map = Map::from_ron(&format!("(terrain: {rows:?}, units: [{units}])")).unwrap();
-        Simulation::new(map, rules(), 1)
+        Simulation::new(map, rules, 1)
     }
 
     fn attack(unit: u32, target: u32) -> Command {
@@ -80,13 +172,19 @@ mod tests {
         }
     }
 
-    fn ids(simulation: &Simulation) -> Vec<u32> {
-        simulation.units().iter().map(|unit| unit.id.0).collect()
+    /// Rules in which the enemy has armour and health, but cannot shoot back.
+    fn rules_with_unarmed(enemy: UnitKind) -> UnitRules {
+        let field = format!("    {}: (", format!("{enemy:?}").to_lowercase());
+        let start = RULES.find(&field).unwrap();
+        let length = RULES[start..].find("\n    ),").unwrap();
+        let (values, _) = RULES[start..start + length].split_once("weapon:").unwrap();
+        let rest = &RULES[start + length..];
+        UnitRules::from_ron(&format!("{}{values}weapon: None{rest}", &RULES[..start])).unwrap()
     }
 
     /// The numbers of shots come from a separate calculation in Python.
     #[test]
-    fn every_type_needs_the_expected_time_to_destroy_the_others() {
+    fn every_type_destroys_the_others_in_the_expected_time_without_an_order() {
         let targets = [Wehrpflichtiger, Raketentrupp, Spitzmaus, Vielfrass, Hamster];
         for (kind, reload_steps, shots) in [
             (Wehrpflichtiger, 12, [6, 5, 40, 420, 600]),
@@ -95,17 +193,21 @@ mod tests {
             (Vielfrass, 50, [3, 2, 2, 6, 8]),
         ] {
             for (target, shots) in targets.into_iter().zip(shots) {
-                let mut simulation =
-                    battle(&[(Side::Blue, kind, (2, 2)), (Side::Red, target, (5, 2))]);
-                simulation.advance(&[attack(0, 1)]);
-                while simulation.units().len() == 2 {
+                // Equal units destroy each other at the same time, and the Hamster has no weapon anyway.
+                let rules = if target == kind || target == Hamster {
+                    rules()
+                } else {
+                    rules_with_unarmed(target)
+                };
+                let units = [(Side::Blue, kind, (2, 2)), (Side::Red, target, (5, 2))];
+                let mut simulation = battle_with(rules, &units);
+                while simulation.units().iter().any(|unit| unit.id == UnitId(1)) {
                     assert!(simulation.step() < 10_000, "{kind:?} against {target:?}");
                     simulation.advance(&[]);
                 }
                 // The first shot falls in the first step.
                 let expected = (shots - 1) * reload_steps + 1;
                 assert_eq!(simulation.step(), expected, "{kind:?} against {target:?}");
-                assert_eq!(ids(&simulation), [0]);
             }
         }
     }
@@ -149,7 +251,6 @@ mod tests {
             (Side::Blue, Vielfrass, (2, 2)),
             (Side::Red, Vielfrass, (6, 2)),
         ]);
-        simulation.advance(&[attack(0, 1), attack(1, 0)]);
         while simulation.units().len() == 2 {
             assert!(simulation.step() < 1000);
             simulation.advance(&[]);
@@ -165,7 +266,7 @@ mod tests {
                 (Side::Blue, Wehrpflichtiger, (2, 2)),
                 (Side::Red, Wehrpflichtiger, (x, 2)),
             ]);
-            simulation.advance(&[attack(0, 1)]);
+            simulation.advance(&[]);
             assert_eq!(simulation.units()[1].health < 60, is_hit, "{x}");
         }
     }
@@ -175,37 +276,147 @@ mod tests {
         let mut simulation = battle(&[
             (Side::Blue, Spitzmaus, (2, 2)),
             (Side::Blue, Wehrpflichtiger, (5, 2)),
-            (Side::Red, Hamster, (2, 5)),
+            (Side::Red, Hamster, (16, 8)),
         ]);
         simulation.advance(&[attack(0, 1), attack(2, 0), attack(0, 9)]);
         simulation.advance(&[]);
 
         for (unit, health) in simulation.units().iter().zip([160, 60, 600]) {
             assert_eq!((unit.health, unit.target), (health, None), "{:?}", unit.id);
+            assert!(!unit.is_moving(), "{:?}", unit.id);
         }
     }
 
     #[test]
-    fn new_orders_replace_the_last_one() {
+    fn units_prefer_armed_enemies_then_most_damage_then_the_closest() {
+        for (kind, enemies, expected) in [
+            (
+                Vielfrass,
+                &[
+                    (Wehrpflichtiger, (7, 5)),
+                    (Hamster, (5, 8)),
+                    (Spitzmaus, (9, 8)),
+                    (Spitzmaus, (9, 5)),
+                ][..],
+                4,
+            ),
+            (
+                Wehrpflichtiger,
+                &[(Vielfrass, (7, 5)), (Wehrpflichtiger, (9, 5))][..],
+                2,
+            ),
+        ] {
+            let mut units = vec![(Side::Blue, kind, (5, 5))];
+            units.extend(enemies.iter().map(|(kind, cell)| (Side::Red, *kind, *cell)));
+            let mut simulation = battle(&units);
+            simulation.advance(&[]);
+            assert_eq!(simulation.units()[0].target, Some(UnitId(expected)));
+        }
+    }
+
+    #[test]
+    fn unit_keeps_its_target_when_a_better_one_arrives() {
+        let mut simulation = battle(&[
+            (Side::Blue, Wehrpflichtiger, (2, 2)),
+            (Side::Red, Hamster, (5, 2)),
+            (Side::Red, Wehrpflichtiger, (8, 2)),
+        ]);
+        simulation.advance(&[move_to(2, (7, 2))]);
+        while simulation.units()[2].is_moving() {
+            assert!(simulation.step() < 100);
+            simulation.advance(&[]);
+        }
+        simulation.advance(&[]);
+
+        // The soldier is in range now, because it can hit the unit.
+        assert!(simulation.units()[0].health < 60);
+        assert_eq!(simulation.units()[0].target, Some(UnitId(1)));
+    }
+
+    #[test]
+    fn units_follow_an_enemy_only_after_an_order() {
+        let units = [
+            (Side::Blue, Vielfrass, (2, 2)),
+            (Side::Red, Hamster, (15, 2)),
+        ];
+        let mut idle = battle(&units);
+        for _ in 0..100 {
+            idle.advance(&[]);
+        }
+        assert_eq!(
+            idle.units()[0].position,
+            Position::centre_of(Cell { x: 2, y: 2 })
+        );
+
+        // The enemy flees after the first hit. It arrives before the last one, so the unit has to follow it.
+        let mut simulation = battle(&units);
+        simulation.advance(&[attack(0, 1)]);
+        while simulation.units()[1].health == 600 {
+            assert!(simulation.step() < 1000);
+            simulation.advance(&[]);
+        }
+        simulation.advance(&[move_to(1, (19, 9))]);
+        while simulation.units().len() == 2 {
+            assert!(simulation.step() < 2000);
+            simulation.advance(&[]);
+        }
+        for _ in 0..40 {
+            simulation.advance(&[]);
+        }
+        let unit = &simulation.units()[0];
+        assert_eq!((unit.id, unit.attack_order), (UnitId(0), None));
+        assert!(!unit.is_moving());
+    }
+
+    #[test]
+    fn turret_turns_before_the_first_shot() {
+        let mut simulation = battle(&[
+            (Side::Blue, Vielfrass, (10, 5)),
+            (Side::Red, Hamster, (6, 5)),
+        ]);
+        // Blue looks east. At 120 degrees per second, half a turn takes 1.5 seconds. The last bit needs a step more.
+        for _ in 0..30 {
+            simulation.advance(&[]);
+        }
+        assert_eq!(simulation.units()[1].health, 600);
+        simulation.advance(&[]);
+        assert_eq!(simulation.units()[1].health, 520);
+    }
+
+    #[test]
+    fn only_units_with_a_turret_fire_while_they_drive() {
+        for (kind, fires) in [(Vielfrass, true), (Spitzmaus, false)] {
+            let mut simulation =
+                battle(&[(Side::Blue, kind, (1, 5)), (Side::Red, Hamster, (9, 8))]);
+            simulation.advance(&[move_to(0, (18, 5))]);
+            // Up to here, both have come within range of the enemy.
+            while simulation.units()[0].position.x < 10 {
+                assert!(simulation.step() < 400);
+                simulation.advance(&[]);
+            }
+            assert!(simulation.units()[0].is_moving());
+            assert_eq!(simulation.units()[1].health < 600, fires, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn attack_order_replaces_a_move() {
         let mut simulation = battle(&[
             (Side::Blue, Spitzmaus, (2, 2)),
             (Side::Red, Hamster, (2, 5)),
         ]);
-        simulation.advance(&[attack(0, 1)]);
-        let health = simulation.units()[1].health;
-        assert!(health < 600);
-
         simulation.advance(&[move_to(0, (12, 2))]);
         for _ in 0..20 {
             simulation.advance(&[]);
         }
-        assert_eq!(simulation.units()[1].health, health);
+        assert_eq!(simulation.units()[1].health, 600);
 
-        // The unit stops in the next cell instead of driving on.
+        // The enemy is in range, so the unit stops in the next cell instead of driving on.
         simulation.advance(&[attack(0, 1)]);
         for _ in 0..20 {
             simulation.advance(&[]);
         }
+        assert!(simulation.units()[1].health < 600);
         let unit = &simulation.units()[0];
         assert!(!unit.is_moving());
         assert!(unit.position.x < 7, "{}", unit.position.x);
@@ -218,7 +429,6 @@ mod tests {
             (Side::Blue, Vielfrass, (2, 2)),
             (Side::Red, Wehrpflichtiger, (6, 2)),
         ]);
-        simulation.advance(&[attack(0, 1)]);
         while simulation.units().len() == 2 {
             assert!(simulation.step() < 1000);
             simulation.advance(&[]);
