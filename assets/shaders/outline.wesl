@@ -16,7 +16,7 @@ const OUTLINE_LIGHT: f32 = 0.22;
 // Surfaces up to this height in cells count as ground: the terrain, the water and the decks of the bridges.
 const GROUND_HEIGHT: f32 = 0.03;
 // A vertical wall covers this height in cells per pixel, so exactly its lowest row of pixels lies below.
-const FOOT_HEIGHT: f32 = 0.1;
+const FOOT_HEIGHT: f32 = 0.05;
 // Distance in cells to the ground behind. Rows of pixels on the same wall are closer together.
 const MIN_GAP: f32 = 0.1;
 

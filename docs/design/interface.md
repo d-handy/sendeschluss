@@ -15,18 +15,18 @@ chrome edges, neon tubes and CRT monitors. Forms on file paper appear outside th
 
 | Layer | Resolution | Filtering |
 |---|---|---|
-| World | 640 × 360, scaled 3× to 1920 × 1080 | Nearest neighbour |
+| World | 960 × 540, scaled 2× to 1920 × 1080 | Nearest neighbour |
 | Interface | Native 1920 × 1080 | Sharp text and edges |
 | Portraits | 96 × 96, shown at 1× in battle and 2× to 5× in menus | Nearest neighbour |
 
 ## From model to pixel
 
 1. Low-poly model with few faces. The team colour is a plate on the roof, because the camera looks down.
-2. Render at 640 × 360 with a fixed orthographic camera, pitched 50 degrees, north up, 16 pixels per map cell.
+2. Render at 960 × 540 with a fixed orthographic camera, pitched 50 degrees, north up, 32 pixels per map cell.
    Shadows fall on the ground only.
 3. A dark outline around every object, light ordered dithering, then a fixed palette of 112 colours.
    `tools/palette/palette.py` chooses the colours from the scenes at all four times of day.
-4. Scale 3× without smoothing.
+4. Scale 2× without smoothing.
 
 Only Flimmer, lasers, lamps, windows and team plates emit light and receive bloom. Infantry dissolves into
 TV static with one interference line. There is no blood.

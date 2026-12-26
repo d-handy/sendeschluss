@@ -15,9 +15,9 @@ use bevy::window::PrimaryWindow;
 use crate::camera::WorldCamera;
 use crate::palette;
 
-pub const VIEW_WIDTH: u32 = 640;
-pub const VIEW_HEIGHT: u32 = 360;
-pub const PIXELS_PER_CELL: u32 = 16;
+pub const VIEW_WIDTH: u32 = 960;
+pub const VIEW_HEIGHT: u32 = 540;
+pub const PIXELS_PER_CELL: u32 = 32;
 pub const CAMERA_PITCH_DEGREES: f32 = 50.0;
 
 const CAMERA_FAR: f32 = 80.0;
@@ -181,10 +181,11 @@ mod tests {
     #[test]
     fn scales_by_the_largest_whole_factor_that_fits() {
         for (window, scale) in [
-            ((1920, 1080), 3),
-            ((1280, 720), 2),
-            ((1919, 1080), 2),
-            ((2560, 1080), 3),
+            ((1920, 1080), 2),
+            ((1919, 1080), 1),
+            ((2560, 1080), 2),
+            ((2560, 1440), 2),
+            ((3840, 2160), 4),
             ((300, 200), 1),
         ] {
             assert_eq!(integer_scale(window.into()), scale, "{window:?}");
