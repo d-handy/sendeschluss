@@ -200,7 +200,8 @@ def add_wheels(columns: dict[str, float], y: float, radius: float, width: float)
                 f"wheel_{column}_{side}",
                 [
                     cylinder("rubber", radius, width, (0.0, 0.0, 0.0), "y"),
-                    cylinder("olive_light", radius / 2, width + 0.04, (0.0, 0.0, 0.0), "y"),
+                    # A bar instead of a round hub, so that one can see the wheel turn.
+                    block("olive_light", (1.5 * radius, width + 0.04, 0.07), z=-0.035),
                 ],
                 pivot=(x, wheel_y, radius),
             )

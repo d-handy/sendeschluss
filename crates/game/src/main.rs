@@ -1,3 +1,4 @@
+mod animation;
 mod battle;
 mod camera;
 mod destruction;
@@ -24,6 +25,7 @@ use bevy::window::WindowMode;
 use sim::map::Map;
 use sim::units::UnitRules;
 
+use crate::animation::AnimationPlugin;
 use crate::battle::{BattlePlugin, PLAYER};
 use crate::camera::CameraPlugin;
 use crate::destruction::DestructionPlugin;
@@ -73,6 +75,7 @@ fn main() -> AppExit {
             TerrainPlugin { map: map.clone() },
             BattlePlugin { map, rules },
             UnitsPlugin,
+            AnimationPlugin,
             EffectsPlugin,
             DestructionPlugin,
             SelectionPlugin,
