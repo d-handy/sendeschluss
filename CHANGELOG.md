@@ -66,6 +66,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   appears a third larger on a 1080p screen, and the view shows 30 instead of 40 cells across (#65).
 - Units take bends in a curve and turn evenly instead of in jerks (#73).
 - Lasers do less damage to infantry, so two Raketentrupps beat a Vielfrass (#87).
+- Equal parts of the units share their materials. With 200 units, the game reaches more than 170 instead of 9 to 14
+  frames per second on an NVIDIA T1200 (#97).
 
 ### Fixed
 

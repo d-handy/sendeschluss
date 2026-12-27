@@ -19,7 +19,20 @@ game needs on the processor without rendering. It contains the simulation steps,
 ## Results of 27 December 2026
 
 NVIDIA T1200 Laptop GPU (driver 620.73.04), Intel Core i7-11800H, 1920 × 1080, Ubuntu 26.04, Bevy 0.20.1. Times are in
-milliseconds.
+milliseconds. The game reaches the goal on `leistungstest`:
+
+| Section | Units at the end | Frames per second | Frame, median | Frame, 99 % within | Game systems, median | Step, median | Step, worst |
+|---|---|---|---|---|---|---|---|
+| Standing | 200 | 179 | 5.94 | 6.59 | 0.91 | 0.90 | 0.98 |
+| Driving | 200 | 179 | 6.08 | 6.95 | 1.00 | 0.94 | 1.81 |
+| Combat | 168 | 173 | 6.38 | 8.98 | 1.04 | 0.77 | 1.29 |
+
+The slowest part is rendering: game systems take about 1 ms of a frame. The slowest simulation step took 1.8 ms of the
+50 ms that are available.
+
+## Shared materials
+
+The first measurement on the same day missed the goal:
 
 | Map | Section | Units at the end | Frames per second | Frame, median | Frame, 99 % within | Game systems, median | Step, median | Step, worst |
 |---|---|---|---|---|---|---|---|---|
@@ -28,20 +41,9 @@ milliseconds.
 | `leistungstest` | Combat | 168 | 9 | 106.08 | 124.21 | 4.26 | 0.79 | 1.80 |
 | `manoever` | Driving | 10 | 119 | 8.19 | 9.98 | 0.81 | 0.01 | 0.08 |
 
-An earlier run of `leistungstest` had medians between 8 and 11 % higher.
+The models consist of 10 to 22 parts, and every part of every unit had a material of its own, about 2,500 in total. The
+outline material does not support bindless resources, so Bevy cannot combine parts with different materials into one draw
+call. The graphics card was only at 35 to 45 % load, because it waited for the processor.
 
-The game reaches the goal with 10 units and misses it with 200.
-
-## Slowest parts
-
-1. **Rendering the units.** With 200 units that stand still, a frame takes 64 ms longer than with 10 units on the same
-   terrain, which is about 0.3 ms per unit. Game systems account for less than 3 ms of that.
-2. **Combat.** The median frame takes 34 ms longer than while the units stand still, and again hardly any of it is spent
-   in game systems. Effects and health bars appear in this section, but they were not measured separately.
-
-The simulation is not a bottleneck. Its slowest step took 1.8 ms of the 50 ms that are available.
-
-`nvidia-smi` showed the graphics card at 35 to 45 % load during `leistungstest`, so it is waiting for the processor. The
-probable cause is the number of materials: the models consist of 10 to 22 parts, and every part of every unit gets a
-material of its own, about 2,500 in total. The outline material does not support bindless resources, so Bevy cannot
-combine parts with different materials into one draw call. No profiler has confirmed this yet.
+Since #97, equal parts share a material, and at most 45 are left. New models need the same: create a material once and
+reuse its handle for every copy.
