@@ -104,6 +104,14 @@ impl Building {
         cells_from(self.cell, self.kind.size())
     }
 
+    /// Distance from the closest cell of the building in cells. Diagonal neighbours have the distance 1.
+    pub(crate) fn distance_to(&self, cell: Cell) -> u16 {
+        let (width, height) = self.kind.size();
+        let distance =
+            |to: u16, start: u16, length: u16| to.abs_diff(to.clamp(start, start + length - 1));
+        distance(cell.x, self.cell.x, width).max(distance(cell.y, self.cell.y, height))
+    }
+
     /// The point on the edge of the building that is closest to a point outside.
     pub(crate) fn closest_point(&self, to: Position) -> Position {
         let (width, height) = self.kind.size();
@@ -140,6 +148,28 @@ mod tests {
             (BuildingKind::Instandsetzungswerk, 5),
         ] {
             assert_eq!(rules.values(kind).health(), health, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn distance_counts_from_the_closest_cell() {
+        let building = Building {
+            id: BuildingId(0),
+            side: Side::Blue,
+            kind: BuildingKind::Raffinerie,
+            cell: Cell { x: 3, y: 5 },
+            health: 1,
+        };
+        // It covers the columns 3 to 6 and the rows 5 to 7.
+        for (cell, distance) in [
+            ((3, 5), 0),
+            ((6, 7), 0),
+            ((2, 4), 1),
+            ((8, 6), 2),
+            ((4, 10), 3),
+            ((0, 6), 3),
+        ] {
+            assert_eq!(building.distance_to(cell.into()), distance, "{cell:?}");
         }
     }
 

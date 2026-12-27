@@ -106,6 +106,41 @@ pub fn find_path(
     path
 }
 
+/// Finds the goal with the shortest way for this type of unit, also `from` itself. Other units do not count.
+pub(crate) fn find_closest(
+    map: &Map,
+    kind: UnitKind,
+    from: Cell,
+    is_goal: impl Fn(Cell) -> bool,
+) -> Option<Cell> {
+    let index = |cell: Cell| usize::from(cell.y) * map.width() + usize::from(cell.x);
+    let mut costs = vec![u32::MAX; map.width() * map.height()];
+    costs[index(from)] = 0;
+    // Equal costs are ordered by the cell, so every machine finds the same goal.
+    let mut open = BinaryHeap::from([Reverse((0, from.y, from.x))]);
+    while let Some(Reverse((cost, y, x))) = open.pop() {
+        let cell = Cell { x, y };
+        if cost > costs[index(cell)] {
+            // A cheaper way to this cell has been found since.
+            continue;
+        }
+        if map.is_open_to(kind, cell) && is_goal(cell) {
+            return Some(cell);
+        }
+        for direction in DIRECTIONS {
+            let Some(next) = neighbour(map, kind, cell, direction) else {
+                continue;
+            };
+            let next_cost = cost + remaining_cost(cell, next);
+            if next_cost < costs[index(next)] {
+                costs[index(next)] = next_cost;
+                open.push(Reverse((next_cost, next.y, next.x)));
+            }
+        }
+    }
+    None
+}
+
 /// Returns the next cell in this direction if a unit can go there without cutting the corner of an obstacle.
 fn neighbour(map: &Map, kind: UnitKind, cell: Cell, (dx, dy): (i16, i16)) -> Option<Cell> {
     let x = cell.x.checked_add_signed(dx)?;
@@ -238,6 +273,22 @@ mod tests {
 
         assert_eq!(row_in_the_middle(UnitKind::Raketentrupp), Some(4));
         assert_eq!(row_in_the_middle(UnitKind::Vielfrass), Some(1));
+    }
+
+    #[test]
+    fn closest_goal_has_the_shortest_way_and_can_be_reached() {
+        let map = map(&["..#...", "..#.#.", "....#."]);
+        let closest = |goals: &[(u16, u16)]| {
+            find_closest(&map, UnitKind::Wehrpflichtiger, (1, 0).into(), |cell| {
+                goals.contains(&(cell.x, cell.y))
+            })
+        };
+
+        // The way to (3, 0) leads around the rock.
+        assert_eq!(closest(&[(3, 0), (0, 2)]), Some((0, 2).into()));
+        assert_eq!(closest(&[(3, 0), (2, 0)]), Some((3, 0).into()));
+        assert_eq!(closest(&[(1, 0), (0, 0)]), Some((1, 0).into()));
+        assert_eq!(closest(&[(2, 0)]), None);
     }
 
     /// The expected costs come from a separate implementation in Python.

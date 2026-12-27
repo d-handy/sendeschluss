@@ -1,7 +1,13 @@
-// Values of the Flimmer fields. A second has 20 steps.
+// Values of the Flimmer fields and of the harvest. A second has 20 steps.
 (
     // A field starts full.
     amount_per_cell: 500,
     // Steps in which a cell gains one unit. An empty cell is full again after five minutes.
     growth_steps: 12,
+    // Largest load of a Hamster. One unit is worth one credit.
+    hamster_capacity: 500,
+    // A Hamster is full after 12.5 seconds.
+    harvest_per_step: 2,
+    // A full Hamster is empty after five seconds.
+    unload_per_step: 5,
 )

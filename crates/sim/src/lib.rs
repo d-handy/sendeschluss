@@ -9,6 +9,7 @@ pub mod checksum;
 mod combat;
 pub mod flimmer;
 mod group;
+mod harvest;
 pub mod map;
 mod occupancy;
 mod path;

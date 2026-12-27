@@ -91,6 +91,8 @@ at the World Cup in Italy until the final. The player wins by destroying the opp
 
 Production slows down when power runs short. Flimmer slowly grows back, so a match cannot run dry.
 Fields do not spread, and they do not harm infantry in version 1.
+Hamsters harvest on their own as soon as their side has a refinery, until they get another order. One
+unit of Flimmer is worth one credit.
 
 ### Screens
 

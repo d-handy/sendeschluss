@@ -5,11 +5,12 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::angle::Angle;
-use crate::buildings::{Building, BuildingId};
+use crate::buildings::{Building, BuildingId, BuildingKind};
 use crate::checksum::checksum;
 use crate::combat::{fight, follow_orders};
 use crate::flimmer::{FlimmerCell, grow};
 use crate::group;
+use crate::harvest::{find_dock, find_field, harvest};
 use crate::map::{Cell, Map, StartUnit, Terrain};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::find_path;
@@ -82,6 +83,12 @@ pub(crate) enum Order {
     Attack(Target),
     /// Drive to the cell, but halt as long as enemies are in range.
     AttackMove { to: Cell, is_halted: bool },
+    /// Start to harvest as soon as the side of the Hamster has a refinery.
+    AwaitRefinery,
+    /// Harvest Flimmer until the Hamster is full, and then unload it.
+    Harvest,
+    /// Unload at a refinery, and then harvest again.
+    Unload,
 }
 
 /// Units that were sent on an attack move together.
@@ -106,10 +113,14 @@ pub struct Unit {
     /// Direction in which the unit last drove.
     pub(crate) course: Angle,
     pub(crate) order: Option<Order>,
+    /// Amount of Flimmer on board. Only Hamsters have a load.
+    pub load: u32,
+    /// Cell of the field to which a Hamster returns after unloading.
+    pub(crate) field: Option<Cell>,
     group: Option<Group>,
     /// Speed on a free road in cells per step. All units of a group drive as fast as the slowest one.
     pub(crate) pace: I32F32,
-    /// Steps until the unit may search a new path to the enemy that it follows.
+    /// Steps until the unit may search a new path to the enemy that it follows, or to a field or a refinery.
     pub(crate) steps_to_chase: u32,
     /// Steps until the weapon is loaded.
     pub(crate) reload_steps: u16,
@@ -155,7 +166,10 @@ impl Unit {
             target: None,
             turret: has_turret.then_some(course),
             course,
-            order: None,
+            // Hamsters start to work on their own.
+            order: (start.unit == UnitKind::Hamster).then_some(Order::AwaitRefinery),
+            load: 0,
+            field: None,
             group: None,
             pace: values.speed_cells_per_step(),
             steps_to_chase: 0,
@@ -196,6 +210,22 @@ impl Unit {
         if !self.awaits_path {
             self.awaits_path = true;
             path_requests.push_back(self.id);
+        }
+    }
+
+    /// Gives a Hamster an order and sends it to this cell. Without a cell, it halts and looks for one later.
+    fn start_work(
+        &mut self,
+        order: Order,
+        goal: Option<Cell>,
+        path_requests: &mut VecDeque<UnitId>,
+    ) {
+        self.order = Some(order);
+        self.group = None;
+        self.steps_to_chase = 0;
+        match goal {
+            Some(goal) => self.head_for(goal, path_requests),
+            None => self.stop(),
         }
     }
 
@@ -270,6 +300,13 @@ fn set_paces(units: &mut [Unit], rules: &UnitRules) {
     }
 }
 
+/// Place of the unit in the list, or `None` if it is no Hamster or no longer exists.
+fn find_hamster(units: &[Unit], id: UnitId) -> Option<usize> {
+    units
+        .iter()
+        .position(|unit| unit.id == id && unit.kind == UnitKind::Hamster)
+}
+
 /// Moves a unit along its path by one step. It enters a cell only after it has reserved a place there.
 fn drive(units: &mut [Unit], index: usize) {
     let pace = units[index].pace;
@@ -340,6 +377,17 @@ pub enum Command {
         to: Cell,
         group: UnitId,
     },
+    /// The Hamster harvests at this cell of a field or close to it, and goes on working on its own. If it is full, it
+    /// unloads first.
+    Harvest {
+        unit: UnitId,
+        cell: Cell,
+    },
+    /// The Hamster unloads at this refinery of its side and then goes on harvesting.
+    Unload {
+        unit: UnitId,
+        refinery: BuildingId,
+    },
     /// The unit forgets its orders and halts in the next cell. It still fires at enemies in range.
     Stop {
         unit: UnitId,
@@ -363,6 +411,8 @@ struct State {
     buildings: Vec<Building>,
     /// The cells of all fields, row by row.
     flimmer: Vec<FlimmerCell>,
+    /// Credits of each [`Side`].
+    credits: [u32; 2],
     /// Units that need a path, in the order in which they asked for it.
     path_requests: VecDeque<UnitId>,
 }
@@ -405,6 +455,7 @@ impl Simulation {
                 units,
                 buildings,
                 flimmer,
+                credits: [0; 2],
                 path_requests: VecDeque::new(),
             },
             shots: Vec::new(),
@@ -420,6 +471,15 @@ impl Simulation {
             &mut self.state.units,
             &self.state.buildings,
             &self.rules.units,
+            &mut self.state.path_requests,
+        );
+        harvest(
+            &self.map,
+            &mut self.state.units,
+            &self.state.buildings,
+            &mut self.state.flimmer,
+            &self.rules.flimmer,
+            &mut self.state.credits,
             &mut self.state.path_requests,
         );
         set_paces(&mut self.state.units, &self.rules.units);
@@ -550,6 +610,53 @@ impl Simulation {
                 unit.group = None;
                 unit.steps_to_chase = 0;
             }
+            Command::Harvest { unit, cell } => {
+                let State {
+                    units,
+                    buildings,
+                    flimmer,
+                    path_requests,
+                    ..
+                } = &mut self.state;
+                let Some(index) = find_hamster(units, unit) else {
+                    return;
+                };
+                if self.map.terrain(cell.x.into(), cell.y.into()) != Some(Terrain::Flimmer) {
+                    return;
+                }
+                let rules = &self.rules.flimmer;
+                let field = find_field(&self.map, units, index, flimmer, rules, cell);
+                let field = field.unwrap_or(cell);
+                let (order, goal) = if units[index].load < rules.hamster_capacity() {
+                    (Order::Harvest, Some(field))
+                } else {
+                    let dock = find_dock(&self.map, units, index, buildings, None);
+                    (Order::Unload, dock)
+                };
+                units[index].field = Some(field);
+                units[index].start_work(order, goal, path_requests);
+            }
+            Command::Unload { unit, refinery } => {
+                let State {
+                    units,
+                    buildings,
+                    path_requests,
+                    ..
+                } = &mut self.state;
+                let Some(index) = find_hamster(units, unit) else {
+                    return;
+                };
+                let is_own_refinery = buildings.iter().any(|building| {
+                    building.id == refinery
+                        && building.side == units[index].side
+                        && building.kind == BuildingKind::Raffinerie
+                });
+                if !is_own_refinery {
+                    return;
+                }
+                let dock = find_dock(&self.map, units, index, buildings, Some(refinery));
+                units[index].start_work(Order::Unload, dock, path_requests);
+            }
             Command::Stop { unit } => {
                 if let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) {
                     unit.order = None;
@@ -608,6 +715,11 @@ impl Simulation {
         &self.state.flimmer
     }
 
+    /// Credits that this side has earned.
+    pub fn credits(&self, side: Side) -> u32 {
+        self.state.credits[side as usize]
+    }
+
     /// Shots of the last step. Units and buildings that they have destroyed no longer exist.
     pub fn shots(&self) -> &[Shot] {
         &self.shots
@@ -622,7 +734,6 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::buildings::BuildingKind;
     use crate::rules::rules_of_the_game;
     use crate::units::rules_text;
 

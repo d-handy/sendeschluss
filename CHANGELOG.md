@@ -64,6 +64,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   When a building is destroyed, units can drive through its cells (#20).
 - `sim` knows Flimmer fields, written as `*` in map files. All units can cross them. Harvested cells slowly grow back,
   but fields do not spread. The values are in `assets/rules/flimmer.ron` (#21).
+- Hamsters harvest Flimmer, unload it at the closest refinery of their side and return to the field without orders. They
+  start as soon as their side has a refinery. Every unit of Flimmer earns one credit. A right click sends them to a
+  field or to the refinery. After any other order, they wait (#22).
+- The training ground has a field of Flimmer and a refinery (#22).
 
 ### Changed
 
