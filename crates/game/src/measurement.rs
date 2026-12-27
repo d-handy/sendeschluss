@@ -184,10 +184,9 @@ mod tests {
     use bevy::state::app::StatesPlugin;
     use sim::map::Map;
     use sim::simulation::STEPS_PER_SECOND;
-    use sim::units::UnitRules;
 
     use super::*;
-    use crate::battle::BattlePlugin;
+    use crate::battle::{BattlePlugin, rules_of_the_game};
 
     #[test]
     fn table_lists_the_sections_that_took_place() {
@@ -215,7 +214,7 @@ mod tests {
     #[test]
     fn performance_test_passes_through_all_sections_with_200_units() {
         let map = Map::from_ron(include_str!("../../../assets/maps/leistungstest.ron")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin))
             .insert_state(Screen::Battle)

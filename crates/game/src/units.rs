@@ -8,7 +8,7 @@ use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 use sim::angle::Angle;
-use sim::simulation::{Position, Unit, UnitId};
+use sim::simulation::{Position, Target, Unit, UnitId};
 use sim::units::{Side, UnitKind};
 
 use crate::battle::{Battle, advance_battle};
@@ -234,7 +234,9 @@ fn aim_of(unit: &Unit, units: &[Unit]) -> Option<f32> {
     if unit.turret.is_some() || unit.is_moving() {
         return None;
     }
-    let target = units.iter().find(|other| Some(other.id) == unit.target)?;
+    let target = units
+        .iter()
+        .find(|other| Some(Target::Unit(other.id)) == unit.target)?;
     Some(direction_of(
         in_cells(target.position) - in_cells(unit.position),
     ))
@@ -420,10 +422,9 @@ mod tests {
 
     use bevy::ecs::system::RunSystemOnce;
     use sim::map::Map;
-    use sim::units::UnitRules;
 
     use super::*;
-    use crate::battle::BattlePlugin;
+    use crate::battle::{BattlePlugin, rules_of_the_game};
 
     const TOLERANCE: f32 = 1e-4;
 
@@ -552,7 +553,7 @@ mod tests {
     #[test]
     fn marks_units_that_the_simulation_no_longer_has() {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let mut app = App::new();
         app.add_plugins(BattlePlugin { map, rules })
             .add_systems(Update, follow_simulation);

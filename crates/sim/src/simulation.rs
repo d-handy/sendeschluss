@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::angle::Angle;
+use crate::buildings::{Building, BuildingId};
 use crate::checksum::checksum;
 use crate::combat::{fight, follow_orders};
 use crate::group;
@@ -12,6 +13,7 @@ use crate::map::{Cell, Map, StartUnit};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::find_path;
 use crate::random::Random;
+use crate::rules::Rules;
 use crate::units::{Side, UnitKind, UnitRules, WeaponKind};
 
 pub const STEPS_PER_SECOND: u32 = 20;
@@ -65,11 +67,18 @@ pub(crate) fn length(x: I32F32, y: I32F32) -> I32F32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnitId(pub u32);
 
+/// Something that units can attack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Unit(UnitId),
+    Building(BuildingId),
+}
+
 /// What a unit does until it has finished. A plain move needs no order, because the goal of the unit is enough.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Order {
     /// Destroy this enemy.
-    Attack(UnitId),
+    Attack(Target),
     /// Drive to the cell, but halt as long as enemies are in range.
     AttackMove { to: Cell, is_halted: bool },
 }
@@ -90,7 +99,7 @@ pub struct Unit {
     pub position: Position,
     pub health: u32,
     /// Enemy at which the unit aims.
-    pub target: Option<UnitId>,
+    pub target: Option<Target>,
     /// Direction of the turret, or `None` if the unit has none.
     pub turret: Option<Angle>,
     /// Direction in which the unit last drove.
@@ -319,7 +328,7 @@ pub enum Command {
     /// The unit follows the target until it is in range, and fires until the target is destroyed.
     Attack {
         unit: UnitId,
-        target: UnitId,
+        target: Target,
     },
     /// The unit drives to the cell, but halts and fires as long as enemies are in range. Unarmed units just drive.
     ///
@@ -340,7 +349,7 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shot {
     pub shooter: UnitId,
-    pub target: UnitId,
+    pub target: Target,
     pub weapon: WeaponKind,
 }
 
@@ -350,6 +359,7 @@ struct State {
     step: u32,
     random: Random,
     units: Vec<Unit>,
+    buildings: Vec<Building>,
     /// Units that need a path, in the order in which they asked for it.
     path_requests: VecDeque<UnitId>,
 }
@@ -357,18 +367,22 @@ struct State {
 #[derive(Clone, Debug)]
 pub struct Simulation {
     map: Map,
-    rules: UnitRules,
+    rules: Rules,
     state: State,
     /// Only for the display. They do not change the match, so they are not part of the state.
     shots: Vec<Shot>,
 }
 
 impl Simulation {
-    /// Places the start units of the map and numbers them in this order, starting at 0.
-    pub fn new(map: Map, rules: UnitRules, seed: u64) -> Self {
+    /// Places the start units and the buildings of the map and numbers each kind in this order, starting at 0.
+    pub fn new(map: Map, rules: Rules, seed: u64) -> Self {
         let units = (0..)
             .zip(map.start_units())
-            .map(|(id, start)| Unit::new(UnitId(id), start, &rules))
+            .map(|(id, start)| Unit::new(UnitId(id), start, &rules.units))
+            .collect();
+        let buildings = (0..)
+            .zip(map.buildings())
+            .map(|(id, start)| Building::new(BuildingId(id), start, &rules.buildings))
             .collect();
         Self {
             map,
@@ -377,6 +391,7 @@ impl Simulation {
                 step: 0,
                 random: Random::new(seed),
                 units,
+                buildings,
                 path_requests: VecDeque::new(),
             },
             shots: Vec::new(),
@@ -390,10 +405,11 @@ impl Simulation {
         }
         follow_orders(
             &mut self.state.units,
-            &self.rules,
+            &self.state.buildings,
+            &self.rules.units,
             &mut self.state.path_requests,
         );
-        set_paces(&mut self.state.units, &self.rules);
+        set_paces(&mut self.state.units, &self.rules.units);
         self.search_paths();
         for index in 0..self.state.units.len() {
             let unit = &mut self.state.units[index];
@@ -414,8 +430,21 @@ impl Simulation {
                 self.state.path_requests.push_back(unit.id);
             }
         }
-        self.shots = fight(&self.map, &mut self.state.units, &self.rules);
+        self.shots = fight(
+            &self.map,
+            &mut self.state.units,
+            &mut self.state.buildings,
+            &self.rules.units,
+        );
+        self.remove_ruins();
         self.state.step += 1;
+    }
+
+    /// Removes destroyed buildings and lets units drive through their cells.
+    fn remove_ruins(&mut self) {
+        for ruin in self.state.buildings.extract_if(.., |b| b.health == 0) {
+            self.map.open(ruin.cells());
+        }
     }
 
     /// Commands that send several units to a common goal, each to a cell of its own.
@@ -467,7 +496,7 @@ impl Simulation {
                 let Some(unit) = self.state.units.iter_mut().find(|u| u.id == unit) else {
                     return;
                 };
-                let is_armed = self.rules.values(unit.kind).weapon().is_some();
+                let is_armed = self.rules.units.values(unit.kind).weapon().is_some();
                 unit.group = match command {
                     Command::AttackMove { group, .. } => Some(Group {
                         since: self.state.step,
@@ -482,15 +511,21 @@ impl Simulation {
                 unit.head_for(to, &mut self.state.path_requests);
             }
             Command::Attack { unit, target } => {
-                let units = &mut self.state.units;
-                let side_of = |id: UnitId| units.iter().find(|u| u.id == id).map(|u| u.side);
-                let Some(target_side) = side_of(target) else {
+                let State {
+                    units, buildings, ..
+                } = &mut self.state;
+                let target_side = match target {
+                    Target::Unit(id) => units.iter().find(|u| u.id == id).map(|u| u.side),
+                    Target::Building(id) => buildings.iter().find(|b| b.id == id).map(|b| b.side),
+                };
+                let Some(target_side) = target_side else {
                     return;
                 };
                 let Some(unit) = units.iter_mut().find(|u| u.id == unit) else {
                     return;
                 };
-                if unit.side == target_side || self.rules.values(unit.kind).weapon().is_none() {
+                if unit.side == target_side || self.rules.units.values(unit.kind).weapon().is_none()
+                {
                     return;
                 }
                 unit.order = Some(Order::Attack(target));
@@ -538,7 +573,7 @@ impl Simulation {
         &self.map
     }
 
-    pub fn rules(&self) -> &UnitRules {
+    pub fn rules(&self) -> &Rules {
         &self.rules
     }
 
@@ -546,12 +581,16 @@ impl Simulation {
         &self.state.units
     }
 
-    /// Shots of the last step. Units that they have destroyed no longer exist.
+    pub fn buildings(&self) -> &[Building] {
+        &self.state.buildings
+    }
+
+    /// Shots of the last step. Units and buildings that they have destroyed no longer exist.
     pub fn shots(&self) -> &[Shot] {
         &self.shots
     }
 
-    /// Checksum of everything that changes during a match. The map and the unit rules are not part of it.
+    /// Checksum of everything that changes during a match. The map and the rules are not part of it.
     pub fn checksum(&self) -> u64 {
         checksum(&self.state)
     }
@@ -560,6 +599,8 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buildings::BuildingKind;
+    use crate::rules::rules_of_the_game;
     use crate::units::rules_text;
 
     const START: Cell = Cell { x: 1, y: 1 };
@@ -579,7 +620,10 @@ mod tests {
             )"#,
         )
         .unwrap();
-        let rules = UnitRules::from_ron(&rules_text([60, 1, 1, 120, 1])).unwrap();
+        let rules = Rules {
+            units: UnitRules::from_ron(&rules_text([60, 1, 1, 120, 1])).unwrap(),
+            ..rules_of_the_game()
+        };
         Simulation::new(map, rules, 1)
     }
 
@@ -706,7 +750,7 @@ mod tests {
     #[test]
     fn every_type_starts_at_its_cell_of_the_first_map() {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let start_units = map.start_units().to_vec();
         let simulation = Simulation::new(map, rules, 1);
 
@@ -743,7 +787,7 @@ mod tests {
             )"#,
         )
         .unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let mut simulation = Simulation::new(map, rules, 1);
         let attack = Command::AttackMove {
             unit: UnitId(2),
@@ -815,6 +859,58 @@ mod tests {
         }
     }
 
+    /// A blue unit to the west of a building.
+    fn beside_a_building(kind: UnitKind, building: &str) -> Simulation {
+        let map = Map::from_ron(&format!(
+            r#"(
+                terrain: {:?},
+                units: [(side: Blue, unit: {kind:?}, cell: (1, 5))],
+                buildings: [{building}],
+            )"#,
+            ["............."; 11]
+        ))
+        .unwrap();
+        Simulation::new(map, rules_of_the_game(), 1)
+    }
+
+    #[test]
+    fn units_drive_around_buildings() {
+        let reaktor = "(side: Red, building: Reaktor, cell: (5, 4))";
+        for (kind, gap) in [(UnitKind::Wehrpflichtiger, 0), (UnitKind::Vielfrass, 1)] {
+            let mut simulation = beside_a_building(kind, reaktor);
+            let goal = Cell { x: 11, y: 5 };
+            simulation.advance(&[move_to(goal.x, goal.y)]);
+            for _ in 0..30 * STEPS_PER_SECOND {
+                simulation.advance(&[]);
+                let Cell { x, y } = simulation.units()[0].position.cell();
+                let is_too_close =
+                    (5 - gap..8 + gap).contains(&x) && (4 - gap..7 + gap).contains(&y);
+                assert!(!is_too_close, "{kind:?} at ({x}, {y})");
+            }
+            assert_eq!(simulation.units()[0].position.cell(), goal, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn buildings_start_undamaged_and_count_for_the_checksum() {
+        let kind = UnitKind::Wehrpflichtiger;
+        let simulation = beside_a_building(kind, "(side: Red, building: Kaserne, cell: (5, 4))");
+        let building = Building {
+            id: BuildingId(0),
+            side: Side::Red,
+            kind: BuildingKind::Kaserne,
+            cell: Cell { x: 5, y: 4 },
+            health: rules_of_the_game()
+                .buildings
+                .values(BuildingKind::Kaserne)
+                .health(),
+        };
+        assert_eq!(simulation.buildings(), [building]);
+
+        let other = beside_a_building(kind, "(side: Blue, building: Kaserne, cell: (5, 4))");
+        assert_ne!(simulation.checksum(), other.checksum());
+    }
+
     #[test]
     fn units_that_are_sent_together_form_one_group() {
         let simulation = pair(UnitKind::Spitzmaus);
@@ -835,7 +931,7 @@ mod tests {
             .map(|(kind, cell)| format!("(side: Blue, unit: {kind:?}, cell: {cell:?}),"))
             .collect();
         let map = Map::from_ron(&format!("(terrain: {rows:?}, units: [{units}])")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         Simulation::new(map, rules, 1)
     }
 

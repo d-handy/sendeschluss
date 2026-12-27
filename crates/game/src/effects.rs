@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use sim::simulation::Shot;
+use sim::simulation::{Shot, Target};
 use sim::units::{UnitKind, WeaponKind};
 
 use crate::battle::Battle;
@@ -228,6 +228,10 @@ fn show_shots(
     destroyed: Query<(Entity, &Destroyed, &Motion)>,
 ) {
     for shot in queue.delay(battle.shots()) {
+        // The game does not show buildings yet.
+        let Target::Unit(target) = shot.target else {
+            continue;
+        };
         let find = |id| {
             // Units that the shots of this step have destroyed are still visible.
             let destroyed = destroyed
@@ -238,7 +242,7 @@ fn show_shots(
                 .chain(destroyed)
                 .find(|(_, unit, _)| unit.id == id)
         };
-        if let (Some(shooter), Some(target)) = (find(shot.shooter), find(shot.target)) {
+        if let (Some(shooter), Some(target)) = (find(shot.shooter), find(target)) {
             let shooter = (shooter.0, shooter.1.kind, shooter.2);
             let target = (target.0, target.2);
             show_shot(&mut commands, &assets, shot.weapon, shooter, target);
@@ -531,7 +535,7 @@ mod tests {
     fn shots_wait_for_the_displayed_units() {
         let shot = Shot {
             shooter: UnitId(0),
-            target: UnitId(1),
+            target: Target::Unit(UnitId(1)),
             weapon: WeaponKind::Laser,
         };
         let mut queue = ShotQueue::default();

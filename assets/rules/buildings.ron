@@ -1,0 +1,8 @@
+// Values of the building types. All of them have the armour `building` of the damage table in `units.ron`.
+(
+    kommandantur: (health: 3000),
+    reaktor: (health: 1200),
+    raffinerie: (health: 1800),
+    kaserne: (health: 1500),
+    instandsetzungswerk: (health: 2000),
+)

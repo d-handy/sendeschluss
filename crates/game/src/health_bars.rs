@@ -118,10 +118,10 @@ fn colour_of(share: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use sim::map::Map;
-    use sim::units::{Side, UnitKind, UnitRules};
+    use sim::units::{Side, UnitKind};
 
     use super::*;
-    use crate::battle::BattlePlugin;
+    use crate::battle::{BattlePlugin, rules_of_the_game};
 
     #[test]
     fn colour_and_length_show_the_health() {
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn undamaged_units_have_a_bar_only_while_they_are_selected() {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let mut app = App::new();
         app.add_plugins(BattlePlugin { map, rules })
             .init_resource::<Selection>()

@@ -34,12 +34,11 @@ mod tests {
     use super::*;
     use crate::map::{Cell, Map};
     use crate::random::Random;
-    use crate::simulation::{Simulation, UnitId};
-    use crate::units::UnitRules;
+    use crate::rules::rules_of_the_game;
+    use crate::simulation::{Simulation, Target, UnitId};
 
     const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
     const TRAINING_GROUND: &str = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
-    const UNIT_RULES: &str = include_str!("../../../assets/rules/units.ron");
     const STEPS: u32 = 1000;
     /// Number of units that `manoever.ron` places.
     const UNITS: u64 = 10;
@@ -63,7 +62,7 @@ mod tests {
                 },
                 15 => Command::Attack {
                     unit,
-                    target: UnitId(below(UNITS) as u32),
+                    target: Target::Unit(UnitId(below(UNITS) as u32)),
                 },
                 25 => Command::Stop { unit },
                 _ => Command::Move { unit, to },
@@ -76,7 +75,7 @@ mod tests {
     /// Checksum after each step.
     fn checksums(replay: &Replay) -> Vec<u64> {
         let map = Map::from_ron(MANOEVER).unwrap();
-        let rules = UnitRules::from_ron(UNIT_RULES).unwrap();
+        let rules = rules_of_the_game();
         let mut simulation = Simulation::new(map, rules, replay.seed);
         assert_eq!(simulation.units().len() as u64, UNITS);
         (0..STEPS)
@@ -97,7 +96,7 @@ mod tests {
     fn same_battle_gives_the_same_checksum_after_every_step() {
         let fight = || {
             let map = Map::from_ron(TRAINING_GROUND).unwrap();
-            let rules = UnitRules::from_ron(UNIT_RULES).unwrap();
+            let rules = rules_of_the_game();
             let mut simulation = Simulation::new(map, rules, 1990);
             let count = simulation.units().len();
             // Of every type, one unit attacks a target on the firing range, and one drives there.
@@ -107,7 +106,7 @@ mod tests {
                     if number % 2 == 0 {
                         Command::Attack {
                             unit,
-                            target: UnitId(10 + number % 5),
+                            target: Target::Unit(UnitId(10 + number % 5)),
                         }
                     } else {
                         Command::AttackMove {

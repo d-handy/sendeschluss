@@ -4,6 +4,7 @@
 #![deny(clippy::float_arithmetic)]
 
 pub mod angle;
+pub mod buildings;
 pub mod checksum;
 mod combat;
 mod group;
@@ -12,5 +13,6 @@ mod occupancy;
 mod path;
 pub mod random;
 pub mod replay;
+pub mod rules;
 pub mod simulation;
 pub mod units;
