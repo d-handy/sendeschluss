@@ -1,6 +1,7 @@
 mod animation;
 mod announcer;
 mod battle;
+mod buildings;
 mod camera;
 mod destruction;
 mod effects;
@@ -33,6 +34,7 @@ use sim::units::UnitRules;
 use crate::animation::AnimationPlugin;
 use crate::announcer::AnnouncerPlugin;
 use crate::battle::{BattlePlugin, PLAYER};
+use crate::buildings::BuildingsPlugin;
 use crate::camera::CameraPlugin;
 use crate::destruction::DestructionPlugin;
 use crate::effects::EffectsPlugin;
@@ -112,6 +114,7 @@ fn main() -> AppExit {
         TerrainPlugin { map: map.clone() },
         BattlePlugin { map, rules },
         UnitsPlugin,
+        BuildingsPlugin,
         AnimationPlugin,
         EffectsPlugin,
         DestructionPlugin,

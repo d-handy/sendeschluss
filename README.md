@@ -74,7 +74,7 @@ cargo run --release -p game -- leistungstest --measure
 | Arrow keys, or mouse at the screen edge | Move the camera over the map |
 | Left click, or drag a box | Select units, with Shift in addition to the others |
 | Ctrl and 1 to 9, then 1 to 9 | Store a group and select it again |
-| Right click | Send the selected units to a place, or attack an enemy. Hamsters harvest a field or unload at the refinery. |
+| Right click | Send the selected units to a place, or attack an enemy unit or building. Hamsters harvest a field or unload at the refinery. |
 | A, then left click | Attack move: drive to a place together, as fast as the slowest unit, and fight the enemies on the way. A right click or Esc cancels it. |
 | S | Stop the selected units |
 | F10 | Return from the battle to the menu |

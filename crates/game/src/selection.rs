@@ -3,10 +3,11 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use sim::simulation::UnitId;
+use sim::simulation::{Target, UnitId};
 use sim::units::UnitKind;
 
 use crate::battle::PLAYER;
+use crate::buildings::{Collapsing, DisplayedBuilding};
 use crate::camera::{WorldCamera, move_camera, pixels_per_cell};
 use crate::main_menu::{PHOSPHOR, Screen};
 use crate::orders::AttackMode;
@@ -145,12 +146,12 @@ fn is_click(start: Vec2, end: Vec2) -> bool {
 }
 
 /// Point of the ground on which a unit stands.
-pub fn foot_of(transform: &Transform) -> Vec2 {
+fn foot_of(transform: &Transform) -> Vec2 {
     (transform.translation.xz() * pixels_per_cell()).round()
 }
 
 /// Area that a unit covers on the screen, whatever its heading.
-pub fn frame_of(kind: UnitKind, foot: Vec2) -> Rect {
+fn frame_of(kind: UnitKind, foot: Vec2) -> Rect {
     // Taken from the size of the models. They stand on the ground, so most of a model is above its foot.
     let (half_size, height) = match kind {
         UnitKind::Hamster => (Vec2::new(38.0, 30.0), 8.0),
@@ -162,7 +163,7 @@ pub fn frame_of(kind: UnitKind, foot: Vec2) -> Rect {
 }
 
 /// Of several units under the cursor, the one whose centre is closest.
-pub fn unit_at(units: &[(UnitId, Rect)], cursor: Vec2) -> Option<UnitId> {
+fn unit_at(units: &[(UnitId, Rect)], cursor: Vec2) -> Option<UnitId> {
     units
         .iter()
         .filter(|(_, frame)| frame.inflate(HIT_MARGIN).contains(cursor))
@@ -171,6 +172,54 @@ pub fn unit_at(units: &[(UnitId, Rect)], cursor: Vec2) -> Option<UnitId> {
             distance(a).total_cmp(&distance(b))
         })
         .map(|(id, _)| *id)
+}
+
+/// The areas that units and buildings cover on the screen.
+#[derive(SystemParam)]
+pub struct Frames<'w, 's> {
+    units: Query<'w, 's, (&'static DisplayedUnit, &'static Transform)>,
+    buildings: Query<'w, 's, &'static DisplayedBuilding, Without<Collapsing>>,
+}
+
+impl Frames<'_, '_> {
+    /// Returns `None` if the target is destroyed.
+    pub fn of(&self, target: Target) -> Option<Rect> {
+        match target {
+            Target::Unit(id) => {
+                let (unit, transform) = self.units.iter().find(|(unit, _)| unit.id == id)?;
+                Some(frame_of(unit.kind, foot_of(transform)))
+            }
+            Target::Building(id) => {
+                let building = self.buildings.iter().find(|building| building.id == id)?;
+                Some(building.frame())
+            }
+        }
+    }
+
+    /// The enemy under the cursor. Units come before buildings, which are easier to hit.
+    pub fn enemy_at(&self, cursor: Vec2) -> Option<Target> {
+        let enemies: Vec<_> = self
+            .units
+            .iter()
+            .filter(|(unit, _)| unit.side != PLAYER)
+            .map(|(unit, transform)| (unit.id, frame_of(unit.kind, foot_of(transform))))
+            .collect();
+        let building = || {
+            let building = self.building_at(cursor)?;
+            (building.side != PLAYER).then_some(Target::Building(building.id))
+        };
+        unit_at(&enemies, cursor)
+            .map(Target::Unit)
+            .or_else(building)
+    }
+
+    /// The building under the cursor. If one hides a part of another, the one in front counts.
+    pub fn building_at(&self, cursor: Vec2) -> Option<&DisplayedBuilding> {
+        self.buildings
+            .iter()
+            .filter(|building| building.frame().contains(cursor))
+            .max_by(|a, b| a.frame().max.y.total_cmp(&b.frame().max.y))
+    }
 }
 
 /// All units that the box touches. Unlike `Rect::intersect`, this also works for a box without width or height.

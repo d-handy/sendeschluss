@@ -70,6 +70,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The training ground has a field of Flimmer and a refinery (#22).
 - Stabsfeldwebel Kniffka greets the player with his portrait and a message at the start of the battle. Clicks on the
   panel do not reach the units below (#102).
+- Placeholder models of the five buildings, built by a Blender script. `game` shows the buildings of the map, and the
+  training ground has a small base and two enemy buildings (#23).
+- A right click on an enemy building attacks it. Damaged buildings show a health bar, and destroyed ones sink into the
+  ground under explosions (#23).
 
 ### Changed
 

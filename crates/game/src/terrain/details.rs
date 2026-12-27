@@ -3,7 +3,8 @@
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
-use sim::map::{Map, Terrain};
+use sim::map::{Cell, Map, Terrain};
+use sim::units::UnitKind;
 
 use super::canal::CanalOutline;
 use super::mesh_builder::MeshBuilder;
@@ -69,19 +70,14 @@ pub fn add_details(mesh: &mut MeshBuilder, map: &Map, outline: &CanalOutline, ro
 }
 
 fn place_details(map: &Map, outline: &CanalOutline, roads: &Roads) -> Vec<(Detail, Vec2)> {
-    let prop_cells: Vec<(usize, usize)> = map
-        .props()
-        .iter()
-        .flat_map(|prop| prop.cells())
-        .map(|cell| (cell.x.into(), cell.y.into()))
-        .collect();
     let is_free = |point: Vec2| {
         let cell = point.floor().as_ivec2();
-        let (Ok(x), Ok(y)) = (usize::try_from(cell.x), usize::try_from(cell.y)) else {
+        let (Ok(x), Ok(y)) = (u16::try_from(cell.x), u16::try_from(cell.y)) else {
             return false;
         };
-        map.terrain(x, y) == Some(Terrain::Ground)
-            && !prop_cells.contains(&(x, y))
+        map.terrain(x.into(), y.into()) == Some(Terrain::Ground)
+            // Soldiers can cross all of the ground except for obstacles and buildings.
+            && map.is_open_to(UnitKind::Wehrpflichtiger, Cell { x, y })
             && rock_share(map, point) == 0.0
             && outline.wetness(point) < DRY
     };
@@ -176,6 +172,27 @@ mod tests {
                 .any(|cell| Vec2::new(cell.x.into(), cell.y.into()) == place.floor());
             assert!(!is_on_prop, "{detail:?} at {place}");
         }
+    }
+
+    #[test]
+    fn details_keep_buildings_free() {
+        let row = format!("{:?},", ".".repeat(20)).repeat(20);
+        let details = |buildings: &str| {
+            let map = Map::from_ron(&format!("(terrain: [{row}], buildings: [{buildings}])"));
+            let map = map.unwrap();
+            place_details(&map, &CanalOutline::new(&map), &Roads::new(&map))
+        };
+        let in_the_west = |details: &[(Detail, Vec2)]| {
+            let places = details.iter().map(|(_, place)| place);
+            places.filter(|place| place.x < 5.0).count()
+        };
+        assert!(in_the_west(&details("")) > 0);
+
+        let buildings: String = (0..20)
+            .step_by(2)
+            .map(|y| format!("(side: Blue, building: Kaserne, cell: (0, {y})),"))
+            .collect();
+        assert_eq!(in_the_west(&details(&buildings)), 0);
     }
 
     #[test]

@@ -3,15 +3,14 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
-use sim::simulation::UnitId;
+use sim::simulation::Target;
 
-use crate::battle::{Battle, PLAYER};
+use crate::battle::Battle;
 use crate::camera::pixels_per_cell;
 use crate::main_menu::{PHOSPHOR, RED, Screen};
 use crate::overlay::{Overlay, corners, place_overlays};
 use crate::pixel_view::PixelView;
-use crate::selection::{MapCursor, Selection, foot_of, frame_of, select_units, unit_at};
-use crate::units::DisplayedUnit;
+use crate::selection::{Frames, MapCursor, Selection, select_units};
 
 const ATTACK_MOVE_KEY: KeyCode = KeyCode::KeyA;
 const STOP_KEY: KeyCode = KeyCode::KeyS;
@@ -54,26 +53,14 @@ struct OrderMark {
 enum Goal {
     /// In pixels of the map.
     Place(Vec2),
-    Enemy(UnitId),
+    Enemy(Target),
 }
 
 /// The cursor and what lies below it.
 #[derive(SystemParam)]
 struct Pointer<'w, 's> {
     cursor: MapCursor<'w, 's>,
-    displayed: Query<'w, 's, (&'static DisplayedUnit, &'static Transform)>,
-}
-
-impl Pointer<'_, '_> {
-    fn enemy_at(&self, place: Vec2) -> Option<UnitId> {
-        let enemies: Vec<_> = self
-            .displayed
-            .iter()
-            .filter(|(unit, _)| unit.side != PLAYER)
-            .map(|(unit, transform)| (unit.id, frame_of(unit.kind, foot_of(transform))))
-            .collect();
-        unit_at(&enemies, place)
-    }
+    frames: Frames<'w, 's>,
 }
 
 fn read_keys(
@@ -122,7 +109,7 @@ fn give_orders(
     };
     mode.0 = false;
 
-    let (goal, area, colour) = if let Some(enemy) = pointer.enemy_at(place) {
+    let (goal, area, colour) = if let Some(enemy) = pointer.frames.enemy_at(place) {
         if !battle.has_armed(&selection.units) {
             return;
         }
@@ -130,9 +117,13 @@ fn give_orders(
         (Goal::Enemy(enemy), Rect::default(), RED)
     } else {
         // The middle of the pixel. Its corner could lie in the next cell.
-        let Some(cell) = battle.cell_at((place + 0.5) / pixels_per_cell()) else {
+        let Some(mut cell) = battle.cell_at((place + 0.5) / pixels_per_cell()) else {
             return;
         };
+        // A click on a roof means the building and not the ground behind it.
+        if let Some(building) = pointer.frames.building_at(place) {
+            cell.y = cell.y.max(building.cell.y);
+        }
         let area = Rect::from_center_half_size(place, Vec2::splat(PLACE_MARK_SIZE.0));
         if is_attack_move {
             battle.order_attack_move(&selection.units, cell);
@@ -158,7 +149,7 @@ fn give_orders(
 fn animate_marks(
     mut commands: Commands,
     time: Res<Time>,
-    displayed: Query<(&DisplayedUnit, &Transform)>,
+    frames: Frames,
     mut marks: Query<(Entity, &mut OrderMark, &mut Overlay)>,
 ) {
     for (entity, mut mark, mut overlay) in &mut marks {
@@ -170,13 +161,8 @@ fn animate_marks(
                 Some(Rect::from_center_half_size(place, Vec2::splat(half_size)))
             }
             Goal::Enemy(enemy) => {
-                displayed
-                    .iter()
-                    .find(|(unit, _)| unit.id == enemy)
-                    .map(|(unit, transform)| {
-                        let distance = ENEMY_MARK_DISTANCE.lerp(0.0, fraction).round();
-                        frame_of(unit.kind, foot_of(transform)).inflate(distance)
-                    })
+                let distance = ENEMY_MARK_DISTANCE.lerp(0.0, fraction).round();
+                frames.of(enemy).map(|frame| frame.inflate(distance))
             }
         };
         match area {
@@ -197,7 +183,7 @@ fn choose_cursor(
 ) {
     let is_over_enemy = || {
         let place = pointer.cursor.uncovered_position();
-        place.is_some_and(|place| pointer.enemy_at(place).is_some())
+        place.is_some_and(|place| pointer.frames.enemy_at(place).is_some())
     };
     let attacks = mode.0 || (battle.has_armed(&selection.units) && is_over_enemy());
     let icon = if attacks {
@@ -224,15 +210,18 @@ fn leave_battle(
 #[cfg(test)]
 mod tests {
     use bevy::math::DVec2;
-    use sim::map::Map;
-    use sim::simulation::{Command, Target};
+    use sim::buildings::{BuildingId, BuildingKind};
+    use sim::map::{Cell, Map};
+    use sim::simulation::{Command, UnitId};
     use sim::units::{Side, UnitKind};
 
     use super::*;
     use crate::battle::{BattlePlugin, rules_of_the_game};
+    use crate::buildings::building_at;
     use crate::camera::WorldCamera;
     use crate::pixel_view::ViewLayout;
     use crate::selection::CoversMap;
+    use crate::units::DisplayedUnit;
 
     // Numbers of units on the training ground
     const HAMSTER: UnitId = UnitId(0);
@@ -324,6 +313,42 @@ mod tests {
             target: Target::Unit(ENEMY)
         }));
         assert!(shows_crosshair(&mut app));
+    }
+
+    #[test]
+    fn right_click_attacks_buildings_of_the_enemy_but_units_first() {
+        let mut app = app(&[SPITZMAUS]);
+        let kaserne = building_at(7, Side::Red, BuildingKind::Kaserne, (36, 46));
+        app.world_mut().spawn(kaserne);
+        // The enemy stands in front of the building.
+        for (place, target) in [
+            (Vec2::new(40.5, 47.5), Target::Building(BuildingId(7))),
+            (ENEMY_PLACE, Target::Unit(ENEMY)),
+        ] {
+            let orders = click(&mut app, MouseButton::Right, place);
+            let unit = SPITZMAUS;
+            assert_eq!(orders, [Command::Attack { unit, target }]);
+            assert!(shows_crosshair(&mut app));
+        }
+    }
+
+    #[test]
+    fn right_click_on_the_roof_of_an_own_building_means_the_building() {
+        let mut app = app(&[SPITZMAUS]);
+        let roof = GROUND - Vec2::Y;
+        let to_cell = |y| {
+            let to = Cell { x: 31, y };
+            [Command::Move {
+                unit: SPITZMAUS,
+                to,
+            }]
+        };
+        assert_eq!(click(&mut app, MouseButton::Right, roof), to_cell(46));
+
+        let refinery = building_at(0, Side::Blue, BuildingKind::Raffinerie, (30, 47));
+        app.world_mut().spawn(refinery);
+        assert_eq!(click(&mut app, MouseButton::Right, roof), to_cell(47));
+        assert!(!shows_crosshair(&mut app));
     }
 
     #[test]

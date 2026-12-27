@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use sim::buildings::BuildingKind;
 #[cfg(test)]
 use sim::buildings::BuildingRules;
+use sim::buildings::{Building, BuildingKind};
 #[cfg(test)]
 use sim::flimmer::FlimmerRules;
 use sim::map::{Cell, Map, Terrain};
@@ -54,6 +54,10 @@ impl Battle {
 
     pub fn units(&self) -> &[Unit] {
         self.simulation.units()
+    }
+
+    pub fn buildings(&self) -> &[Building] {
+        self.simulation.buildings()
     }
 
     /// Shots of the last step.
@@ -105,8 +109,7 @@ impl Battle {
         units.any(|unit| unit.id == id && unit.kind == UnitKind::Hamster)
     }
 
-    pub fn order_attack(&mut self, units: &[UnitId], target: UnitId) {
-        let target = Target::Unit(target);
+    pub fn order_attack(&mut self, units: &[UnitId], target: Target) {
         let orders = units.iter().map(|&unit| Command::Attack { unit, target });
         self.orders.extend(orders);
     }
@@ -133,6 +136,12 @@ impl Battle {
     /// Health of the unit without damage.
     pub fn full_health(&self, unit: &Unit) -> u32 {
         self.simulation.rules().units.values(unit.kind).health()
+    }
+
+    /// Health of the building without damage.
+    pub fn full_building_health(&self, building: &Building) -> u32 {
+        let rules = &self.simulation.rules().buildings;
+        rules.values(building.kind).health()
     }
 
     #[cfg(test)]

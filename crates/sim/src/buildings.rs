@@ -113,7 +113,7 @@ impl Building {
     }
 
     /// The point on the edge of the building that is closest to a point outside.
-    pub(crate) fn closest_point(&self, to: Position) -> Position {
+    pub fn closest_point(&self, to: Position) -> Position {
         let (width, height) = self.kind.size();
         let closest = |to: I32F32, start: u16, length| {
             to.clamp(I32F32::from(start), I32F32::from(start + length))
