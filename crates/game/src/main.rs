@@ -1,4 +1,5 @@
 mod animation;
+mod announcer;
 mod battle;
 mod camera;
 mod destruction;
@@ -30,6 +31,7 @@ use sim::rules::Rules;
 use sim::units::UnitRules;
 
 use crate::animation::AnimationPlugin;
+use crate::announcer::AnnouncerPlugin;
 use crate::battle::{BattlePlugin, PLAYER};
 use crate::camera::CameraPlugin;
 use crate::destruction::DestructionPlugin;
@@ -113,10 +115,14 @@ fn main() -> AppExit {
         AnimationPlugin,
         EffectsPlugin,
         DestructionPlugin,
+    ))
+    // Bevy accepts at most 15 plugins at once.
+    .add_plugins((
         SelectionPlugin,
         OrdersPlugin,
         HealthBarsPlugin,
         OverlayPlugin,
+        AnnouncerPlugin,
         MainMenuPlugin,
     ));
     if options.is_measuring {

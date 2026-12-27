@@ -103,11 +103,16 @@ impl Selection {
 #[derive(Resource, Default)]
 pub struct Drag(Option<Vec2>);
 
+/// Interface node that lies over the map. Clicks on it do not reach the units below.
+#[derive(Component)]
+pub struct CoversMap;
+
 #[derive(SystemParam)]
 pub struct MapCursor<'w, 's> {
     window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
     pub layout: Res<'w, ViewLayout>,
     camera: Single<'w, 's, &'static WorldCamera>,
+    covers: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<CoversMap>>,
 }
 
 impl MapCursor<'_, '_> {
@@ -115,6 +120,16 @@ impl MapCursor<'_, '_> {
     pub fn position(&self) -> Option<Vec2> {
         let cursor = self.window.physical_cursor_position()?;
         Some(self.camera.corner_pixel().as_vec2() + self.layout.pixel_at(cursor))
+    }
+
+    /// Like [`Self::position`], but also `None` if a part of the interface covers the map there.
+    pub fn uncovered_position(&self) -> Option<Vec2> {
+        let cursor = self.window.physical_cursor_position()?;
+        let is_covered = self
+            .covers
+            .iter()
+            .any(|(node, transform)| node.contains_point(*transform, cursor));
+        if is_covered { None } else { self.position() }
     }
 }
 
@@ -196,7 +211,7 @@ pub fn select_units(
 ) {
     // In attack mode, the click is an order.
     if mouse.just_pressed(MouseButton::Left) && !attack_mode.0 {
-        drag.0 = cursor.position();
+        drag.0 = cursor.uncovered_position();
     }
     if mouse.pressed(MouseButton::Left) {
         return;
@@ -392,6 +407,26 @@ mod tests {
         assert_eq!(drag(&mut app, everything.0, everything.1), [NEAR, FAR]);
         let ground = over(NEAR) + Vec2::new(100.0, 0.0);
         assert_eq!(click(&mut app, ground), NOBODY);
+    }
+
+    #[test]
+    fn clicks_on_the_interface_do_not_reach_the_units() {
+        let mut app = app();
+        click(&mut app, over(FAR));
+        app.world_mut().spawn((
+            CoversMap,
+            ComputedNode {
+                size: Vec2::splat(40.0),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(over(NEAR)),
+        ));
+        assert_eq!(click(&mut app, over(NEAR)), [FAR]);
+
+        // A box may end on the interface, but not start there.
+        let beside = over(NEAR) + Vec2::new(60.0, 0.0);
+        assert_eq!(drag(&mut app, over(NEAR), beside), [FAR]);
+        assert_eq!(drag(&mut app, beside, over(NEAR)), [NEAR]);
     }
 
     #[test]
