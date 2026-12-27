@@ -1,3 +1,4 @@
+mod account;
 mod animation;
 mod announcer;
 mod battle;
@@ -5,6 +6,7 @@ mod buildings;
 mod camera;
 mod destruction;
 mod effects;
+mod flimmer;
 mod health_bars;
 mod lighting;
 mod main_menu;
@@ -31,6 +33,7 @@ use sim::map::Map;
 use sim::rules::Rules;
 use sim::units::UnitRules;
 
+use crate::account::AccountPlugin;
 use crate::animation::AnimationPlugin;
 use crate::announcer::AnnouncerPlugin;
 use crate::battle::{BattlePlugin, PLAYER};
@@ -38,6 +41,7 @@ use crate::buildings::BuildingsPlugin;
 use crate::camera::CameraPlugin;
 use crate::destruction::DestructionPlugin;
 use crate::effects::EffectsPlugin;
+use crate::flimmer::FlimmerPlugin;
 use crate::health_bars::HealthBarsPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
@@ -115,6 +119,7 @@ fn main() -> AppExit {
         BattlePlugin { map, rules },
         UnitsPlugin,
         BuildingsPlugin,
+        FlimmerPlugin,
         AnimationPlugin,
         EffectsPlugin,
         DestructionPlugin,
@@ -126,6 +131,7 @@ fn main() -> AppExit {
         HealthBarsPlugin,
         OverlayPlugin,
         AnnouncerPlugin,
+        AccountPlugin,
         MainMenuPlugin,
     ));
     if options.is_measuring {

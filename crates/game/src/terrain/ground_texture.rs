@@ -4,7 +4,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::map::Map;
+use sim::map::{Map, Terrain};
 
 use super::canal::CanalOutline;
 use super::details::is_blade;
@@ -16,6 +16,11 @@ use crate::pixel_view::{CAMERA_PITCH_DEGREES, PIXELS_PER_CELL};
 
 /// Wetness at which the concrete edge along the canal begins.
 const COPING_START: f32 = 0.3;
+
+/// The ground under the Flimmer.
+const SCORCHED: Vec3 = Vec3::new(0.20, 0.10, 0.22);
+/// Share of this colour in the middle of a field.
+const LARGEST_SCORCH: f32 = 0.72;
 
 // The colours and patterns follow `tools/placeholders/scene.py`. All colours are sRGB.
 
@@ -29,10 +34,13 @@ pub fn paint_ground(map: &Map, outline: &CanalOutline, bridges: &[Rect], roads: 
             colour
         } else if is_forest_floor(map, point) {
             grass(point, grain) * 0.7
-        } else if is_blade(point) {
-            Vec3::new(0.42, 0.45, 0.25)
         } else {
-            grass(point, grain).lerp(Vec3::new(0.33, 0.31, 0.27), 0.5 * rock_share(map, point))
+            let ground = if is_blade(point) {
+                Vec3::new(0.42, 0.45, 0.25)
+            } else {
+                grass(point, grain).lerp(Vec3::new(0.33, 0.31, 0.27), 0.5 * rock_share(map, point))
+            };
+            ground.lerp(SCORCHED, LARGEST_SCORCH * flimmer_share(map, point))
         }
     })
 }
@@ -96,6 +104,30 @@ fn grass(point: Vec2, grain: f32) -> Vec3 {
     }
 }
 
+/// How much of the surroundings is a Flimmer field, from 0 to 1. The edge is irregular and not bound to the cells.
+fn flimmer_share(map: &Map, point: Vec2) -> f32 {
+    /// Largest shift of the edge in cells.
+    const SHIFT: f32 = 0.4;
+    /// Half the width of the edge in cells. Together with the shift, it stays below one cell.
+    const BLUR: f32 = 0.55;
+    let fields_around = |centre: Vec2, distance: f32| {
+        let offsets = [-distance, 0.0, distance];
+        let points = offsets
+            .iter()
+            .flat_map(|&x| offsets.map(|y| centre + Vec2::new(x, y)));
+        // Negative numbers become 0.
+        points
+            .filter(|p| map.terrain(p.x as usize, p.y as usize) == Some(Terrain::Flimmer))
+            .count()
+    };
+    // Most of the ground is far from any field and does not need the noise.
+    if fields_around(point, 1.0) == 0 {
+        return 0.0;
+    }
+    let shift = |seed| SHIFT * (2.0 * smooth_noise(point.x * 1.4, point.y * 1.4, seed) - 1.0);
+    fields_around(point + Vec2::new(shift(38), shift(39)), BLUR) as f32 / 9.0
+}
+
 fn water(point: Vec2) -> Vec3 {
     if smooth_noise(point.x * 0.8 + 3.0, point.y * 4.5, 6) > 0.76 {
         return Vec3::new(0.26, 0.42, 0.50);
@@ -106,4 +138,21 @@ fn water(point: Vec2) -> Vec3 {
 fn coping(point: Vec2) -> Vec3 {
     let joint = point.x.rem_euclid(2.0) < 0.08;
     Vec3::new(0.52, 0.53, 0.52) * if joint { 0.75 } else { 1.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_ground_around_a_field_is_scorched() {
+        let map = Map::from_ron(
+            r#"(terrain: [".........", ".........", "...***...", "...***...", "...***...", ".........", "........."])"#,
+        )
+        .unwrap();
+        assert_eq!(flimmer_share(&map, Vec2::new(4.5, 3.5)), 1.0);
+        for place in [(1.5, 3.5), (7.5, 3.5), (4.5, 0.5), (4.5, 6.5)] {
+            assert_eq!(flimmer_share(&map, place.into()), 0.0, "{place:?}");
+        }
+    }
 }

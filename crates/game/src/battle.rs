@@ -6,6 +6,7 @@ use bevy::prelude::*;
 #[cfg(test)]
 use sim::buildings::BuildingRules;
 use sim::buildings::{Building, BuildingKind};
+use sim::flimmer::FlimmerCell;
 #[cfg(test)]
 use sim::flimmer::FlimmerRules;
 use sim::map::{Cell, Map, Terrain};
@@ -58,6 +59,21 @@ impl Battle {
 
     pub fn buildings(&self) -> &[Building] {
         self.simulation.buildings()
+    }
+
+    /// The cells of all Flimmer fields. Their order never changes.
+    pub fn flimmer(&self) -> &[FlimmerCell] {
+        self.simulation.flimmer()
+    }
+
+    /// Amount in a cell of [`Battle::flimmer`] compared to a full one.
+    pub fn flimmer_share(&self, index: usize) -> f32 {
+        let full = self.simulation.rules().flimmer.amount_per_cell();
+        self.flimmer()[index].amount as f32 / full as f32
+    }
+
+    pub fn credits(&self, side: Side) -> u32 {
+        self.simulation.credits(side)
     }
 
     /// Shots of the last step.
