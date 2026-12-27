@@ -23,7 +23,9 @@ use std::fs;
 use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowMode};
+use sim::buildings::BuildingRules;
 use sim::map::Map;
+use sim::rules::Rules;
 use sim::units::UnitRules;
 
 use crate::animation::AnimationPlugin;
@@ -46,6 +48,7 @@ use crate::units::UnitsPlugin;
 /// Name of the map file that is loaded if the command line names none.
 const DEFAULT_MAP: &str = "manoever";
 const UNIT_RULES_PATH: &str = "assets/rules/units.ron";
+const BUILDING_RULES_PATH: &str = "assets/rules/buildings.ron";
 /// Argument that measures the frame rate on the map instead of starting a match.
 const MEASURE_FLAG: &str = "--measure";
 
@@ -122,10 +125,13 @@ fn main() -> AppExit {
     app.run()
 }
 
-fn load_match(map_name: &str) -> Result<(Map, UnitRules), String> {
+fn load_match(map_name: &str) -> Result<(Map, Rules), String> {
     Ok((
         load(&format!("assets/maps/{map_name}.ron"), Map::from_ron)?,
-        load(UNIT_RULES_PATH, UnitRules::from_ron)?,
+        Rules {
+            units: load(UNIT_RULES_PATH, UnitRules::from_ron)?,
+            buildings: load(BUILDING_RULES_PATH, BuildingRules::from_ron)?,
+        },
     ))
 }
 

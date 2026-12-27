@@ -87,8 +87,8 @@ fn index(map: &Map, cell: Cell) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::rules_of_the_game;
     use crate::simulation::Simulation;
-    use crate::units::UnitRules;
 
     /// Cells of the first `members` units, ordered by their numbers.
     fn spots(
@@ -102,7 +102,7 @@ mod tests {
             .map(|(kind, cell)| format!("(side: Blue, unit: {kind:?}, cell: {cell:?}),"))
             .collect();
         let map = Map::from_ron(&format!("(terrain: {rows:?}, units: [{units}])")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let simulation = Simulation::new(map.clone(), rules, 1);
         let group: Vec<_> = (0..members).map(UnitId).collect();
         let mut spots = spread(&map, simulation.units(), &group, goal.into());

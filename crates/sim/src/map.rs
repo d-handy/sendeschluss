@@ -2,8 +2,9 @@
 //!
 //! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water, `=` is a
 //! bridge over water and `T` is wood, which only soldiers can enter. The optional list `props` places obstacles on the
-//! ground. The optional list `units` places the units that a match starts with. The optional list `attacks` sends
-//! some of them on attack moves later in the match. The optional list `roads` describes roads, which are only for show.
+//! ground, and the optional list `buildings` places buildings there. The optional list `units` places the units that a
+//! match starts with. The optional list `attacks` sends some of them on attack moves later in the match. The optional
+//! list `roads` describes roads, which are only for show.
 
 use std::error::Error;
 use std::fmt;
@@ -11,6 +12,7 @@ use std::fmt;
 use ron::error::SpannedError;
 use serde::Deserialize;
 
+use crate::buildings::BuildingKind;
 use crate::occupancy::are_close;
 use crate::units::{Side, UnitKind};
 
@@ -74,6 +76,16 @@ pub struct StartUnit {
     pub cell: Cell,
 }
 
+/// A building that stands on the map when a match starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartBuilding {
+    pub side: Side,
+    pub building: BuildingKind,
+    /// The north-western cell.
+    pub cell: Cell,
+}
+
 /// An attack move that the map plans for some of its units.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,15 +146,21 @@ pub struct Prop {
 
 impl Prop {
     pub fn cells(self) -> impl Iterator<Item = Cell> {
-        let (width, height) = self.kind.size();
-        let Cell { x, y } = self.cell;
-        (0..height).flat_map(move |dy| {
-            (0..width).map(move |dx| Cell {
-                x: x.saturating_add(dx),
-                y: y.saturating_add(dy),
-            })
-        })
+        cells_from(self.cell, self.kind.size())
     }
+}
+
+/// The cells of a rectangle, given by its north-western cell, its width and its height.
+pub(crate) fn cells_from(
+    Cell { x, y }: Cell,
+    (width, height): (u16, u16),
+) -> impl Iterator<Item = Cell> {
+    (0..height).flat_map(move |dy| {
+        (0..width).map(move |dx| Cell {
+            x: x.saturating_add(dx),
+            y: y.saturating_add(dy),
+        })
+    })
 }
 
 /// A rectangular map. Cell (0, 0) is the first character of the first row.
@@ -156,6 +174,7 @@ pub struct Map {
     /// Whether a vehicle has room.
     vehicle_cells: Vec<bool>,
     props: Vec<Prop>,
+    buildings: Vec<StartBuilding>,
     start_units: Vec<StartUnit>,
     attacks: Vec<Attack>,
     roads: Vec<Road>,
@@ -167,8 +186,8 @@ impl Map {
     /// # Errors
     ///
     /// Returns a [`MapError`] if the text is not valid RON, does not describe a rectangle of known terrain with at most
-    /// [`MAX_SIDE_CELLS`] cells per side, places a unit or a prop where it cannot stand, plans an attack without
-    /// a unit or a goal on the map, or has a road without a course on the map.
+    /// [`MAX_SIDE_CELLS`] cells per side, places a unit, a building or a prop where it cannot stand, plans an attack
+    /// without a unit or a goal on the map, or has a road without a course on the map.
     pub fn from_ron(text: &str) -> Result<Self, MapError> {
         let file: MapFile = ron::from_str(text).map_err(MapError::Syntax)?;
 
@@ -206,15 +225,14 @@ impl Map {
             cells,
             vehicle_cells: Vec::new(),
             props: file.props,
+            buildings: file.buildings,
             start_units: file.units,
             attacks: file.attacks,
             roads: file.roads,
         };
         map.place_props()?;
-        map.vehicle_cells = (0..height)
-            .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .map(|(x, y)| map.has_room_for_vehicle(x, y))
-            .collect();
+        map.place_buildings()?;
+        map.vehicle_cells = map.find_vehicle_cells();
         map.check_start_units()?;
         map.check_attacks()?;
         map.check_roads()?;
@@ -223,17 +241,49 @@ impl Map {
 
     /// Closes the cells of the props.
     fn place_props(&mut self) -> Result<(), MapError> {
-        for prop in &self.props {
-            for cell in prop.cells() {
-                let (x, y) = (cell.x.into(), cell.y.into());
-                let index = y * self.width + x;
-                if self.terrain(x, y) != Some(Terrain::Ground) || !self.soldier_cells[index] {
-                    return Err(MapError::PropWithoutRoom { prop: *prop });
-                }
-                self.soldier_cells[index] = false;
+        for prop in self.props.clone() {
+            if !self.close(prop.cells()) {
+                return Err(MapError::PropWithoutRoom { prop });
             }
         }
         Ok(())
+    }
+
+    /// Closes the cells of the buildings.
+    fn place_buildings(&mut self) -> Result<(), MapError> {
+        for start in self.buildings.clone() {
+            if !self.close(cells_from(start.cell, start.building.size())) {
+                return Err(MapError::BuildingWithoutRoom { start });
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns `false` if one of the cells is not free ground.
+    fn close(&mut self, cells: impl Iterator<Item = Cell>) -> bool {
+        for cell in cells {
+            let (x, y) = (cell.x.into(), cell.y.into());
+            let index = y * self.width + x;
+            if self.terrain(x, y) != Some(Terrain::Ground) || !self.soldier_cells[index] {
+                return false;
+            }
+            self.soldier_cells[index] = false;
+        }
+        true
+    }
+
+    /// Opens cells of the ground again, after the building on them has been destroyed.
+    pub(crate) fn open(&mut self, cells: impl Iterator<Item = Cell>) {
+        for cell in cells {
+            self.soldier_cells[usize::from(cell.y) * self.width + usize::from(cell.x)] = true;
+        }
+        self.vehicle_cells = self.find_vehicle_cells();
+    }
+
+    fn find_vehicle_cells(&self) -> Vec<bool> {
+        self.cells_row_by_row()
+            .map(|cell| self.has_room_for_vehicle(cell.x.into(), cell.y.into()))
+            .collect()
     }
 
     fn check_roads(&self) -> Result<(), MapError> {
@@ -263,7 +313,7 @@ impl Map {
                 });
             }
             if !self.is_passable(*cell) {
-                return Err(MapError::StartOnProp { cell: *cell });
+                return Err(MapError::StartOnObstacle { cell: *cell });
             }
             if !self.is_open_to(*unit, *cell) {
                 return Err(MapError::StartTooNarrow { cell: *cell });
@@ -357,6 +407,11 @@ impl Map {
         &self.props
     }
 
+    /// Buildings that a match starts with, also those that no longer stand.
+    pub fn buildings(&self) -> &[StartBuilding] {
+        &self.buildings
+    }
+
     pub fn roads(&self) -> &[Road] {
         &self.roads
     }
@@ -372,6 +427,8 @@ struct MapFile {
     attacks: Vec<Attack>,
     #[serde(default)]
     props: Vec<Prop>,
+    #[serde(default)]
+    buildings: Vec<StartBuilding>,
     #[serde(default)]
     roads: Vec<Road>,
 }
@@ -402,7 +459,7 @@ pub enum MapError {
         cell: Cell,
         terrain: Terrain,
     },
-    StartOnProp {
+    StartOnObstacle {
         cell: Cell,
     },
     StartTooNarrow {
@@ -424,6 +481,9 @@ pub enum MapError {
     },
     PropWithoutRoom {
         prop: Prop,
+    },
+    BuildingWithoutRoom {
+        start: StartBuilding,
     },
     RoadWithoutLength {
         road: usize,
@@ -462,8 +522,11 @@ impl fmt::Display for MapError {
             Self::StartBlocked { cell, terrain } => {
                 write!(f, "the start cell {cell} is blocked: {terrain:?}")
             }
-            Self::StartOnProp { cell } => {
-                write!(f, "the start cell {cell} is blocked by a prop")
+            Self::StartOnObstacle { cell } => {
+                write!(
+                    f,
+                    "the start cell {cell} is blocked by a prop or a building"
+                )
             }
             Self::StartTooNarrow { cell } => {
                 write!(
@@ -486,6 +549,10 @@ impl fmt::Display for MapError {
             Self::PropWithoutRoom { prop } => {
                 let Prop { kind, cell } = prop;
                 write!(f, "the {kind:?} at {cell} needs free ground")
+            }
+            Self::BuildingWithoutRoom { start } => {
+                let StartBuilding { building, cell, .. } = start;
+                write!(f, "the {building:?} at {cell} needs free ground")
             }
             Self::RoadWithoutLength { road } => {
                 write!(
@@ -704,10 +771,65 @@ mod tests {
             (
                 &["(2, 0)"][..],
                 "(3, 0)",
-                "the start cell (3, 0) is blocked by a prop",
+                "the start cell (3, 0) is blocked by a prop or a building",
             ),
         ] {
             assert_eq!(error_message(&map_text(cells, start)), expected);
+        }
+    }
+
+    #[test]
+    fn buildings_block_all_their_cells_and_need_free_ground() {
+        let map_text = |buildings: &str, start| {
+            format!(
+                r##"(
+                    terrain: {:?},
+                    props: [(kind: Wreck, cell: (8, 0))],
+                    buildings: [{buildings}],
+                    units: [(side: Red, unit: Wehrpflichtiger, cell: {start})],
+                )"##,
+                [".........", ".........", ".........", ".......~."]
+            )
+        };
+        let kaserne = |cell| format!("(side: Red, building: Kaserne, cell: {cell}),");
+        let free = "(0, 3)";
+
+        let map = Map::from_ron(&map_text(&kaserne("(1, 0)"), free)).unwrap();
+        let closed: Vec<_> = map
+            .cells_row_by_row()
+            .filter(|cell| !map.is_passable(*cell))
+            .map(|cell| (cell.x, cell.y))
+            .collect();
+        let row = |y| (1..=5).map(move |x| (x, y)).chain([(8, y)]);
+        let expected: Vec<_> = row(0).chain(row(1)).chain([(7, 3)]).collect();
+        assert_eq!(closed, expected);
+
+        let twice = kaserne("(0, 0)") + &kaserne("(1, 1)");
+        for (buildings, start, expected) in [
+            // On the wreck, on the water, beyond the edge and on each other
+            (
+                kaserne("(4, 0)"),
+                free,
+                "the Kaserne at (4, 0) needs free ground",
+            ),
+            (
+                kaserne("(3, 2)"),
+                free,
+                "the Kaserne at (3, 2) needs free ground",
+            ),
+            (
+                kaserne("(5, 1)"),
+                free,
+                "the Kaserne at (5, 1) needs free ground",
+            ),
+            (twice, free, "the Kaserne at (1, 1) needs free ground"),
+            (
+                kaserne("(1, 0)"),
+                "(3, 1)",
+                "the start cell (3, 1) is blocked by a prop or a building",
+            ),
+        ] {
+            assert_eq!(error_message(&map_text(&buildings, start)), expected);
         }
     }
 

@@ -225,11 +225,11 @@ fn leave_battle(
 mod tests {
     use bevy::math::DVec2;
     use sim::map::Map;
-    use sim::simulation::Command;
-    use sim::units::{Side, UnitKind, UnitRules};
+    use sim::simulation::{Command, Target};
+    use sim::units::{Side, UnitKind};
 
     use super::*;
-    use crate::battle::BattlePlugin;
+    use crate::battle::{BattlePlugin, rules_of_the_game};
     use crate::camera::WorldCamera;
     use crate::pixel_view::ViewLayout;
 
@@ -247,7 +247,7 @@ mod tests {
     fn app(selected: &[UnitId]) -> App {
         let map =
             Map::from_ron(include_str!("../../../assets/maps/truppenuebungsplatz.ron")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         let mut app = App::new();
         app.add_plugins(BattlePlugin { map, rules })
             .init_resource::<ButtonInput<MouseButton>>()
@@ -320,7 +320,7 @@ mod tests {
         let orders = click(&mut app, MouseButton::Right, ENEMY_PLACE);
         assert!(orders.contains(&Command::Attack {
             unit: SPITZMAUS,
-            target: ENEMY
+            target: Target::Unit(ENEMY)
         }));
         assert!(shows_crosshair(&mut app));
     }

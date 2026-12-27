@@ -6,27 +6,43 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::angle::Angle;
+use crate::buildings::Building;
 use crate::map::{CELL_SIZE_METRES, Map, Terrain};
-use crate::simulation::{Order, Position, STEPS_PER_SECOND, Shot, Unit, UnitId, length};
-use crate::units::{UnitRules, Weapon};
+use crate::simulation::{Order, Position, STEPS_PER_SECOND, Shot, Target, Unit, UnitId, length};
+use crate::units::{Armour, UnitRules, Weapon};
 
 /// Shortest time between two path searches of a unit that follows an enemy.
 const CHASE_STEPS: u32 = STEPS_PER_SECOND;
 
+/// An enemy as the unit sees it that attacks it.
+#[derive(Clone, Copy)]
+struct Enemy {
+    target: Target,
+    /// Place in the list of the units or of the buildings.
+    index: usize,
+    /// Where shots hit it. Of a building, this is the point closest to the unit.
+    position: Position,
+}
+
 /// Lets units carry out their orders. This only decides where they drive, and [`fight`] lets them fire.
 pub(crate) fn follow_orders(
     units: &mut [Unit],
+    buildings: &[Building],
     rules: &UnitRules,
     path_requests: &mut VecDeque<UnitId>,
 ) {
     for index in 0..units.len() {
         match units[index].order {
-            Some(Order::Attack(enemy)) => chase(units, rules, index, enemy, path_requests),
+            Some(Order::Attack(target)) => {
+                let enemy = find_enemy(units, buildings, index, target);
+                chase(&mut units[index], rules, enemy, path_requests);
+            }
             Some(Order::AttackMove { to, is_halted }) => {
-                let is_enemy_near = rules
-                    .values(units[index].kind)
-                    .weapon()
-                    .is_some_and(|weapon| enemies_in_range(units, index, weapon).next().is_some());
+                let weapon = rules.values(units[index].kind).weapon();
+                let is_enemy_near = weapon.is_some_and(|weapon| {
+                    let mut enemies = enemies_in_range(units, buildings, index, weapon);
+                    enemies.next().is_some()
+                });
                 let unit = &mut units[index];
                 if is_enemy_near {
                     unit.stop();
@@ -51,28 +67,24 @@ pub(crate) fn follow_orders(
 
 /// Sends a unit after the enemy that it has been ordered to destroy, and stops it in range.
 fn chase(
-    units: &mut [Unit],
+    unit: &mut Unit,
     rules: &UnitRules,
-    index: usize,
-    enemy: UnitId,
+    enemy: Option<Enemy>,
     path_requests: &mut VecDeque<UnitId>,
 ) {
-    let enemy = units.iter().find(|unit| unit.id == enemy);
-    let enemy_position = enemy.map(|unit| unit.position);
-    let unit = &mut units[index];
     unit.steps_to_chase = unit.steps_to_chase.saturating_sub(1);
-    let Some(enemy_position) = enemy_position else {
+    let Some(enemy) = enemy else {
         unit.order = None;
         unit.stop();
         return;
     };
     let weapon = rules.values(unit.kind).weapon();
-    if weapon.is_some_and(|weapon| is_in_range(weapon, unit.position, enemy_position)) {
+    if weapon.is_some_and(|weapon| is_in_range(weapon, unit.position, enemy.position)) {
         unit.stop();
         return;
     }
     // A unit that has come to rest too far away has no goal, so it tries again.
-    let cell = enemy_position.cell();
+    let cell = enemy.position.cell();
     if unit.goal != Some(cell) && unit.steps_to_chase == 0 {
         unit.steps_to_chase = CHASE_STEPS;
         unit.head_for(cell, path_requests);
@@ -80,37 +92,44 @@ fn chase(
 }
 
 /// Lets every unit aim, and fire if its weapon is loaded and points at a target in range. Removes destroyed units
-/// and returns the shots.
+/// and returns the shots. Destroyed buildings stay without health, because their cells have to be opened.
 ///
 /// All shots of a step hit at the same time. Otherwise, the order of the units would decide a duel.
-pub(crate) fn fight(map: &Map, units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
+pub(crate) fn fight(
+    map: &Map,
+    units: &mut Vec<Unit>,
+    buildings: &mut [Building],
+    rules: &UnitRules,
+) -> Vec<Shot> {
     let mut shots = Vec::new();
-    let mut damage = vec![0; units.len()];
+    let mut unit_damage = vec![0; units.len()];
+    let mut building_damage = vec![0; buildings.len()];
     for index in 0..units.len() {
         let unit = &units[index];
         let Some(weapon) = rules.values(unit.kind).weapon() else {
             continue;
         };
-        let target_index = choose_target(map, units, rules, index, weapon);
-        let target = target_index.map(|index| &units[index]);
-        let aim = target
-            .map(|target| Angle::between(unit.position, target.position).unwrap_or(unit.course));
+        let enemy = choose_enemy(map, units, buildings, rules, index, weapon);
+        let aim =
+            enemy.map(|enemy| Angle::between(unit.position, enemy.position).unwrap_or(unit.course));
         let turret = unit
             .turret
             .zip(weapon.turret_turn_per_step())
             .map(|(turret, turn)| turret.turned_towards(aim.unwrap_or(unit.course), turn));
         // Units without a turret have to stand to aim.
         let is_aimed = turret.map_or(!unit.is_moving(), |turret| aim == Some(turret));
-        let hit = target_index.zip(target).filter(|(_, target)| {
-            is_aimed
-                && unit.reload_steps <= 1
-                && is_in_range(weapon, unit.position, target.position)
+        let hit = enemy.filter(|enemy| {
+            is_aimed && unit.reload_steps <= 1 && is_in_range(weapon, unit.position, enemy.position)
         });
-        if let Some((target_index, target)) = hit {
-            damage[target_index] += damage_to(map, rules, weapon, target);
+        if let Some(enemy) = hit {
+            let damage = match enemy.target {
+                Target::Unit(_) => &mut unit_damage[enemy.index],
+                Target::Building(_) => &mut building_damage[enemy.index],
+            };
+            *damage += damage_to(map, units, rules, weapon, enemy);
             shots.push(Shot {
                 shooter: unit.id,
-                target: target.id,
+                target: enemy.target,
                 weapon: weapon.kind,
             });
         }
@@ -119,68 +138,132 @@ pub(crate) fn fight(map: &Map, units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<
         } else {
             unit.reload_steps.saturating_sub(1)
         };
-        let target = target.map(|target| target.id);
 
         let unit = &mut units[index];
-        unit.target = target;
+        unit.target = enemy.map(|enemy| enemy.target);
         unit.turret = turret;
         unit.reload_steps = reload_steps;
     }
-    for (unit, damage) in units.iter_mut().zip(damage) {
+    for (unit, damage) in units.iter_mut().zip(unit_damage) {
         unit.health = unit.health.saturating_sub(damage);
+    }
+    for (building, damage) in buildings.iter_mut().zip(building_damage) {
+        building.health = building.health.saturating_sub(damage);
     }
     units.retain(|unit| unit.health > 0);
     shots
 }
 
-/// Damage of one shot to this unit where it stands now.
-fn damage_to(map: &Map, rules: &UnitRules, weapon: &Weapon, target: &Unit) -> u32 {
-    let cell = target.position.cell();
-    let is_covered = map.terrain(cell.x.into(), cell.y.into()) == Some(Terrain::Wood);
-    rules.damage(weapon, rules.values(target.kind).armour(), is_covered)
+/// Damage of one shot to this enemy where it stands now.
+fn damage_to(map: &Map, units: &[Unit], rules: &UnitRules, weapon: &Weapon, enemy: Enemy) -> u32 {
+    match enemy.target {
+        Target::Unit(_) => {
+            let cell = enemy.position.cell();
+            let is_covered = map.terrain(cell.x.into(), cell.y.into()) == Some(Terrain::Wood);
+            let armour = rules.values(units[enemy.index].kind).armour();
+            rules.damage(weapon, armour, is_covered)
+        }
+        Target::Building(_) => rules.damage(weapon, Armour::Building, false),
+    }
 }
 
-/// Returns the index of the enemy at which the unit aims. It keeps its target as long as that is in range.
-fn choose_target(
+/// Returns the enemy at which the unit aims. It keeps its target as long as that is in range, but turns from
+/// a building to every unit that comes into range.
+fn choose_enemy(
     map: &Map,
     units: &[Unit],
+    buildings: &[Building],
     rules: &UnitRules,
     index: usize,
     weapon: &Weapon,
-) -> Option<usize> {
+) -> Option<Enemy> {
     let unit = &units[index];
-    if let Some(Order::Attack(enemy)) = unit.order {
-        return units.iter().position(|other| other.id == enemy);
+    if let Some(Order::Attack(target)) = unit.order {
+        return find_enemy(units, buildings, index, target);
     }
     if unit.turret.is_none() && unit.is_moving() {
         return None;
     }
-    let current =
-        enemies_in_range(units, index, weapon).find(|(_, other)| Some(other.id) == unit.target);
-    let best = || {
-        enemies_in_range(units, index, weapon).min_by_key(|(_, other)| {
-            let (from, to) = (unit.position, other.position);
-            (
-                rules.values(other.kind).weapon().is_none(),
-                Reverse(damage_to(map, rules, weapon, other)),
-                length(to.x - from.x, to.y - from.y),
-                other.id.0,
-            )
-        })
-    };
-    current.or_else(best).map(|(index, _)| index)
+    enemies_in_range(units, buildings, index, weapon).min_by_key(|enemy| {
+        let (from, to) = (unit.position, enemy.position);
+        let (is_building, is_unarmed, id) = match enemy.target {
+            Target::Unit(id) => {
+                let kind = units[enemy.index].kind;
+                (false, rules.values(kind).weapon().is_none(), id.0)
+            }
+            Target::Building(id) => (true, true, id.0),
+        };
+        (
+            is_building,
+            Some(enemy.target) != unit.target,
+            is_unarmed,
+            Reverse(damage_to(map, units, rules, weapon, *enemy)),
+            length(to.x - from.x, to.y - from.y),
+            id,
+        )
+    })
 }
 
-/// Enemies that the unit with this index can hit from its position, each with its own index.
+/// Enemies that the unit with this index can hit from its position.
 fn enemies_in_range<'a>(
     units: &'a [Unit],
+    buildings: &'a [Building],
     index: usize,
     weapon: &'a Weapon,
-) -> impl Iterator<Item = (usize, &'a Unit)> {
+) -> impl Iterator<Item = Enemy> + 'a {
     let unit = &units[index];
-    units.iter().enumerate().filter(move |(_, other)| {
-        other.side != unit.side && is_in_range(weapon, unit.position, other.position)
-    })
+    let hostile_units = units
+        .iter()
+        .enumerate()
+        .filter(move |(_, other)| other.side != unit.side)
+        .map(|(index, other)| Enemy::from_unit(index, other));
+    let hostile_buildings = buildings
+        .iter()
+        .enumerate()
+        .filter(move |(_, building)| building.side != unit.side)
+        .map(move |(index, building)| Enemy::from_building(index, building, unit.position));
+    hostile_units
+        .chain(hostile_buildings)
+        .filter(move |enemy| is_in_range(weapon, unit.position, enemy.position))
+}
+
+/// Finds a target for the unit with this index, or returns `None` if it no longer exists.
+fn find_enemy(
+    units: &[Unit],
+    buildings: &[Building],
+    index: usize,
+    target: Target,
+) -> Option<Enemy> {
+    match target {
+        Target::Unit(id) => {
+            let place = units.iter().position(|unit| unit.id == id)?;
+            Some(Enemy::from_unit(place, &units[place]))
+        }
+        Target::Building(id) => {
+            let place = buildings.iter().position(|building| building.id == id)?;
+            let from = units[index].position;
+            Some(Enemy::from_building(place, &buildings[place], from))
+        }
+    }
+}
+
+impl Enemy {
+    fn from_unit(index: usize, unit: &Unit) -> Self {
+        Self {
+            target: Target::Unit(unit.id),
+            index,
+            position: unit.position,
+        }
+    }
+
+    /// `from` is the position of the unit that attacks.
+    fn from_building(index: usize, building: &Building, from: Position) -> Self {
+        Self {
+            target: Target::Building(building.id),
+            index,
+            position: building.closest_point(from),
+        }
+    }
 }
 
 fn is_in_range(weapon: &Weapon, from: Position, to: Position) -> bool {
@@ -191,9 +274,11 @@ fn is_in_range(weapon: &Weapon, from: Position, to: Position) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buildings::{BuildingId, BuildingKind};
     use crate::map::Cell;
+    use crate::rules::{Rules, rules_of_the_game};
     use crate::simulation::{Command, Simulation};
-    use crate::units::{Armour, Side, UnitKind, WeaponKind};
+    use crate::units::{Side, UnitKind, WeaponKind};
 
     use UnitKind::{Hamster, Raketentrupp, Spitzmaus, Vielfrass, Wehrpflichtiger};
 
@@ -217,18 +302,48 @@ mod tests {
         rules: UnitRules,
         units: &[(Side, UnitKind, (u16, u16))],
     ) -> Simulation {
+        battle_beside(rows, rules, units, &[])
+    }
+
+    /// A battle on open ground with buildings.
+    fn siege(
+        units: &[(Side, UnitKind, (u16, u16))],
+        buildings: &[(Side, BuildingKind, (u16, u16))],
+    ) -> Simulation {
+        battle_beside(&["...................."; 10], rules(), units, buildings)
+    }
+
+    fn battle_beside(
+        rows: &[&str],
+        rules: UnitRules,
+        units: &[(Side, UnitKind, (u16, u16))],
+        buildings: &[(Side, BuildingKind, (u16, u16))],
+    ) -> Simulation {
         let units: String = units
             .iter()
             .map(|(side, kind, cell)| format!("(side: {side:?}, unit: {kind:?}, cell: {cell:?}),"))
             .collect();
-        let map = Map::from_ron(&format!("(terrain: {rows:?}, units: [{units}])")).unwrap();
+        let buildings: String = buildings
+            .iter()
+            .map(|(side, kind, cell)| {
+                format!("(side: {side:?}, building: {kind:?}, cell: {cell:?}),")
+            })
+            .collect();
+        let map = Map::from_ron(&format!(
+            "(terrain: {rows:?}, units: [{units}], buildings: [{buildings}])"
+        ))
+        .unwrap();
+        let rules = Rules {
+            units: rules,
+            ..rules_of_the_game()
+        };
         Simulation::new(map, rules, 1)
     }
 
     fn attack(unit: u32, target: u32) -> Command {
         Command::Attack {
             unit: UnitId(unit),
-            target: UnitId(target),
+            target: Target::Unit(UnitId(target)),
         }
     }
 
@@ -360,7 +475,7 @@ mod tests {
             let mut simulation = battle_on(&[row], rules(), &units);
             simulation.advance(&[]);
             let target = simulation.units()[0].target;
-            assert_eq!(target, Some(UnitId(expected)), "{row}");
+            assert_eq!(target, Some(Target::Unit(UnitId(expected))), "{row}");
         }
     }
 
@@ -429,7 +544,10 @@ mod tests {
             units.extend(enemies.iter().map(|(kind, cell)| (Side::Red, *kind, *cell)));
             let mut simulation = battle(&units);
             simulation.advance(&[]);
-            assert_eq!(simulation.units()[0].target, Some(UnitId(expected)));
+            assert_eq!(
+                simulation.units()[0].target,
+                Some(Target::Unit(UnitId(expected)))
+            );
         }
     }
 
@@ -449,7 +567,7 @@ mod tests {
 
         // The soldier is in range now, because it can hit the unit.
         assert!(simulation.units()[0].health < 60);
-        assert_eq!(simulation.units()[0].target, Some(UnitId(1)));
+        assert_eq!(simulation.units()[0].target, Some(Target::Unit(UnitId(1))));
     }
 
     #[test]
@@ -495,7 +613,7 @@ mod tests {
         ]);
         let shot = Shot {
             shooter: UnitId(0),
-            target: UnitId(1),
+            target: Target::Unit(UnitId(1)),
             weapon: WeaponKind::Rocket,
         };
         // The weapon needs 60 steps to reload.
@@ -659,5 +777,128 @@ mod tests {
             simulation.advance(&[]);
         }
         assert_eq!(simulation.units()[0].position.cell(), Cell { x: 6, y: 2 });
+    }
+
+    #[test]
+    fn destroyed_building_opens_its_cells() {
+        let run = || {
+            let mut simulation = siege(
+                &[(Side::Blue, Vielfrass, (2, 5))],
+                &[(Side::Red, BuildingKind::Reaktor, (6, 4))],
+            );
+            let mut checksums = Vec::new();
+            while !simulation.buildings().is_empty() {
+                assert!(simulation.step() < 10_000);
+                simulation.advance(&[]);
+                checksums.push(simulation.checksum());
+            }
+            (simulation, checksums)
+        };
+        let (mut simulation, checksums) = run();
+        assert_eq!(checksums, run().1);
+        // The laser does 80 points of damage every 50 steps. The first shot falls in the first step.
+        let values = rules_of_the_game().buildings;
+        let health = values.values(BuildingKind::Reaktor).health();
+        let shots = health.div_ceil(80);
+        assert_eq!(simulation.step(), (shots - 1) * 50 + 1);
+
+        let middle = Cell { x: 7, y: 5 };
+        simulation.advance(&[move_to(0, (middle.x, middle.y))]);
+        for _ in 0..200 {
+            simulation.advance(&[]);
+        }
+        let unit = &simulation.units()[0];
+        assert_eq!(
+            (unit.position, unit.target),
+            (Position::centre_of(middle), None)
+        );
+    }
+
+    #[test]
+    fn range_counts_to_the_closest_edge_of_a_building() {
+        // A rifle reaches five cells. The soldier stands a quarter of a cell to the north-west of the centre.
+        for (x, y, is_hit) in [(3, 5, true), (2, 5, false), (10, 0, true)] {
+            let mut simulation = siege(
+                &[(Side::Blue, Wehrpflichtiger, (x, y))],
+                &[(Side::Red, BuildingKind::Kommandantur, (8, 5))],
+            );
+            let undamaged = simulation.buildings()[0].health;
+            simulation.advance(&[]);
+            let health = simulation.buildings()[0].health;
+            assert_eq!(health < undamaged, is_hit, "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn units_turn_from_a_building_to_an_enemy_that_arrives() {
+        let mut simulation = siege(
+            &[
+                (Side::Blue, Wehrpflichtiger, (3, 5)),
+                (Side::Red, Hamster, (14, 1)),
+            ],
+            &[(Side::Red, BuildingKind::Kaserne, (8, 5))],
+        );
+        simulation.advance(&[move_to(1, (5, 2))]);
+        let building = Target::Building(BuildingId(0));
+        assert_eq!(simulation.units()[0].target, Some(building));
+
+        while simulation.units()[0].target == Some(building) {
+            assert!(simulation.step() < 400);
+            simulation.advance(&[]);
+        }
+        let hamster = Target::Unit(UnitId(1));
+        assert_eq!(simulation.units()[0].target, Some(hamster));
+    }
+
+    #[test]
+    fn units_drive_to_a_building_and_destroy_it_after_an_order() {
+        let order = |number| Command::Attack {
+            unit: UnitId(0),
+            target: Target::Building(BuildingId(number)),
+        };
+        let mut simulation = siege(
+            &[(Side::Blue, Vielfrass, (1, 1))],
+            &[
+                (Side::Red, BuildingKind::Reaktor, (15, 5)),
+                (Side::Blue, BuildingKind::Kaserne, (8, 8)),
+            ],
+        );
+        // Neither its own building nor an unknown one
+        for number in [1, 2] {
+            simulation.advance(&[order(number)]);
+            assert_eq!(simulation.units()[0].order, None, "{number}");
+        }
+
+        simulation.advance(&[order(0)]);
+        while simulation.buildings().len() == 2 {
+            assert!(simulation.step() < 3000);
+            simulation.advance(&[]);
+        }
+        for _ in 0..40 {
+            simulation.advance(&[]);
+        }
+        let unit = &simulation.units()[0];
+        assert_eq!((unit.order, unit.is_moving()), (None, false));
+        assert_eq!(simulation.buildings()[0].side, Side::Blue);
+    }
+
+    #[test]
+    fn attack_move_destroys_buildings_on_its_way() {
+        let mut simulation = siege(
+            &[(Side::Blue, Vielfrass, (1, 1))],
+            &[(Side::Red, BuildingKind::Reaktor, (8, 5))],
+        );
+        let to = Cell { x: 18, y: 1 };
+        simulation.advance(&[Command::AttackMove {
+            unit: UnitId(0),
+            to,
+            group: UnitId(0),
+        }]);
+        while simulation.units()[0].order.is_some() {
+            assert!(simulation.step() < 3000);
+            simulation.advance(&[]);
+        }
+        assert!(simulation.buildings().is_empty());
+        assert_eq!(simulation.units()[0].position, Position::centre_of(to));
     }
 }

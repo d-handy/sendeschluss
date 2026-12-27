@@ -3,9 +3,14 @@
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+#[cfg(test)]
+use sim::buildings::BuildingRules;
 use sim::map::{Cell, Map};
-use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Unit, UnitId};
-use sim::units::{Side, UnitRules};
+use sim::rules::Rules;
+use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Target, Unit, UnitId};
+use sim::units::Side;
+#[cfg(test)]
+use sim::units::UnitRules;
 
 use crate::main_menu::Screen;
 
@@ -16,7 +21,7 @@ pub const PLAYER: Side = Side::Blue;
 
 pub struct BattlePlugin {
     pub map: Map,
-    pub rules: UnitRules,
+    pub rules: Rules,
 }
 
 impl Plugin for BattlePlugin {
@@ -36,7 +41,7 @@ pub struct Battle {
 }
 
 impl Battle {
-    fn new(map: Map, rules: UnitRules) -> Self {
+    fn new(map: Map, rules: Rules) -> Self {
         Self {
             simulation: Simulation::new(map, rules, SEED),
             orders: Vec::new(),
@@ -75,6 +80,7 @@ impl Battle {
     }
 
     pub fn order_attack(&mut self, units: &[UnitId], target: UnitId) {
+        let target = Target::Unit(target);
         let orders = units.iter().map(|&unit| Command::Attack { unit, target });
         self.orders.extend(orders);
     }
@@ -92,7 +98,7 @@ impl Battle {
 
     /// Whether at least one of the units has a weapon.
     pub fn has_armed(&self, units: &[UnitId]) -> bool {
-        let rules = self.simulation.rules();
+        let rules = &self.simulation.rules().units;
         self.units()
             .iter()
             .any(|unit| units.contains(&unit.id) && rules.values(unit.kind).weapon().is_some())
@@ -100,7 +106,7 @@ impl Battle {
 
     /// Health of the unit without damage.
     pub fn full_health(&self, unit: &Unit) -> u32 {
-        self.simulation.rules().values(unit.kind).health()
+        self.simulation.rules().units.values(unit.kind).health()
     }
 
     #[cfg(test)]
@@ -121,6 +127,16 @@ pub fn advance_battle(mut battle: ResMut<Battle>) {
     battle.advance();
 }
 
+/// The rules in `assets/rules`.
+#[cfg(test)]
+pub fn rules_of_the_game() -> Rules {
+    Rules {
+        units: UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap(),
+        buildings: BuildingRules::from_ron(include_str!("../../../assets/rules/buildings.ron"))
+            .unwrap(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::state::app::StatesPlugin;
@@ -128,9 +144,9 @@ mod tests {
 
     use super::*;
 
-    fn first_match() -> (Map, UnitRules) {
+    fn first_match() -> (Map, Rules) {
         let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
-        let rules = UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap();
+        let rules = rules_of_the_game();
         (map, rules)
     }
 
