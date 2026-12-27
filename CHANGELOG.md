@@ -55,6 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   units with the list `attacks` (#19).
 - Units that are sent on an attack move together drive as fast as the slowest of them (#19).
 - Soldiers in woods take half the damage. Units prefer targets without cover (#87).
+- Soldiers walk, and the wheels of vehicles turn as fast as they drive (#88).
 
 ### Changed
 

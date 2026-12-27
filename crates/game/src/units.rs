@@ -85,8 +85,20 @@ pub struct Motion {
     /// Averages after the last two steps.
     before: Pose,
     now: Pose,
+    /// Travel after the last two steps.
+    travel_before: Travel,
+    travel_now: Travel,
     /// Heading into which the unit is turning.
     course: f32,
+}
+
+/// How far and how fast a unit has moved on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Travel {
+    /// In cells since the start of the match.
+    pub distance: f32,
+    /// In cells per step
+    pub speed: f32,
 }
 
 impl Motion {
@@ -100,6 +112,8 @@ impl Motion {
             steps: [pose; AVERAGED_STEPS],
             before: pose,
             now: pose,
+            travel_before: Travel::default(),
+            travel_now: Travel::default(),
             course: heading,
         }
     }
@@ -121,16 +135,34 @@ impl Motion {
             // The simulation already limits the speed of turrets.
             turret: turret.map_or(heading, |turret| turned_towards(last.turret, turret, PI)),
         };
-        self.before = self.now;
-        self.now = average(&self.steps);
+        self.finish_step();
     }
 
     /// Lets the unit come to rest at its last pose.
     pub fn hold(&mut self) {
         self.steps.rotate_left(1);
         self.steps[AVERAGED_STEPS - 1] = self.steps[AVERAGED_STEPS - 2];
+        self.finish_step();
+    }
+
+    fn finish_step(&mut self) {
         self.before = self.now;
         self.now = average(&self.steps);
+        let speed = self.before.position.distance(self.now.position);
+        self.travel_before = self.travel_now;
+        self.travel_now = Travel {
+            distance: self.travel_before.distance + speed,
+            speed,
+        };
+    }
+
+    /// Travel between the last two steps. `fraction` as in [`Motion::between`].
+    pub fn travel(&self, fraction: f32) -> Travel {
+        let (before, now) = (self.travel_before, self.travel_now);
+        Travel {
+            distance: before.distance.lerp(now.distance, fraction),
+            speed: before.speed.lerp(now.speed, fraction),
+        }
     }
 
     /// Pose between the last two steps. `fraction` runs from 0 to 1 until the next step.
@@ -222,7 +254,7 @@ fn in_cells(position: Position) -> Vec2 {
     Vec2::new(position.x.to_num(), position.y.to_num())
 }
 
-fn model_path(kind: UnitKind) -> &'static str {
+pub fn model_path(kind: UnitKind) -> &'static str {
     match kind {
         UnitKind::Hamster => "models/units/hamster.glb",
         UnitKind::Wehrpflichtiger => "models/units/wehrpflichtiger.glb",
@@ -509,6 +541,23 @@ mod tests {
             assert_eq!(entity.contains::<Destroyed>(), is_destroyed);
             assert_eq!(entity.contains::<DisplayedUnit>(), !is_destroyed);
         }
+    }
+
+    #[test]
+    fn travel_adds_up_the_way_and_ends_with_the_movement() {
+        let mut motion = Motion::at_rest(Vec2::ZERO, 0.0);
+        for x in 1..=20 {
+            motion.step_to(Vec2::new(0.1 * x as f32, 0.0), None, None);
+        }
+        let travel = motion.travel(1.0);
+        assert!((travel.speed - 0.1).abs() < TOLERANCE, "{travel:?}");
+
+        for _ in 0..=AVERAGED_STEPS {
+            motion.hold();
+        }
+        let travel = motion.travel(0.0);
+        assert!((travel.distance - 2.0).abs() < TOLERANCE, "{travel:?}");
+        assert!(travel.speed.abs() < TOLERANCE, "{travel:?}");
     }
 
     #[test]
