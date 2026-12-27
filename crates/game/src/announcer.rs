@@ -7,8 +7,8 @@ use bevy::text::LetterSpacing;
 use crate::main_menu::{AMBER, CHROME, GLASS, MUTED_TEXT, Screen, text};
 use crate::pixel_view::ViewLayout;
 use crate::selection::CoversMap;
+use crate::texts::Texts;
 
-const GREETING: &str = "Ihre Basis wird angegriffen! Für Support, ziehen Sie eine Nummer.";
 const GREETING_SECONDS: f32 = 8.0;
 
 /// Width and height of the portrait file in pixels.
@@ -28,7 +28,12 @@ impl Plugin for AnnouncerPlugin {
 #[derive(Component)]
 struct Announcement(Timer);
 
-fn greet(mut commands: Commands, assets: Res<AssetServer>, layout: Res<ViewLayout>) {
+fn greet(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    layout: Res<ViewLayout>,
+    texts: Res<Texts>,
+) {
     let portrait = assets
         .load_builder()
         // Smoothing would blur the pixels.
@@ -81,10 +86,10 @@ fn greet(mut commands: Commands, assets: Res<AssetServer>, layout: Res<ViewLayou
                 },
                 children![
                     (
-                        text("STABSFELDWEBEL KNIFFKA", &label, 24.0, MUTED_TEXT),
+                        text(&texts.announcer.name, &label, 24.0, MUTED_TEXT),
                         LetterSpacing::Px(1.0),
                     ),
-                    text(GREETING, &monitor, 28.0, AMBER),
+                    text(&texts.announcer.greeting, &monitor, 28.0, AMBER),
                 ],
             ),
         ],
@@ -111,6 +116,7 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
 
     use super::*;
+    use crate::texts::german_texts;
 
     const PICTURES_PER_SECOND: u32 = 10;
 
@@ -123,6 +129,7 @@ mod tests {
                 Duration::from_secs(1) / PICTURES_PER_SECOND,
             ))
             .init_resource::<ViewLayout>()
+            .insert_resource(german_texts())
             .init_state::<Screen>()
             .add_plugins(AnnouncerPlugin);
         app

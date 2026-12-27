@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "audio", "ui", "wav"] }
+ron.workspace = true
+serde.workspace = true
 sim = { path = "../sim" }
 
 [lints]

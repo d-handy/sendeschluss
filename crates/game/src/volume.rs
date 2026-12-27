@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 use crate::main_menu::{CHROME, GLASS, PHOSPHOR, text};
 use crate::sounds::PlaySound;
+use crate::texts::Texts;
 
 const STEP_PERCENT: u8 = 10;
 const DISPLAY_SECONDS: f32 = 1.5;
@@ -43,14 +44,15 @@ fn adjust_volumes(
     mut inputs: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
     assets: Res<AssetServer>,
+    texts: Res<Texts>,
     mut volumes: ResMut<Volumes>,
     displays: Query<Entity, With<VolumeDisplay>>,
 ) {
     let is_music = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    let (name, old) = if is_music {
-        ("MUSIK", volumes.music)
+    let old = if is_music {
+        volumes.music
     } else {
-        ("TON", volumes.effects)
+        volumes.effects
     };
     let mut percent = old;
     let mut has_input = false;
@@ -73,10 +75,11 @@ fn adjust_volumes(
     for display in &displays {
         commands.entity(display).despawn();
     }
-    show_volume(&mut commands, &assets, &format!("{name} {percent} %"));
     if is_music {
+        show_volume(&mut commands, &assets, &texts.volume.music(percent));
         volumes.music = percent;
     } else {
+        show_volume(&mut commands, &assets, &texts.volume.effects(percent));
         volumes.effects = percent;
         if percent != old {
             // Lets the player hear the new volume.
@@ -132,11 +135,13 @@ mod tests {
     use bevy::input::ButtonState;
 
     use super::*;
+    use crate::texts::german_texts;
 
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Font>()
+            .insert_resource(german_texts())
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<KeyboardInput>()
             .add_plugins(VolumePlugin);

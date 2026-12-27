@@ -12,6 +12,8 @@ use bevy::text::LetterSpacing;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, observe};
 
+use crate::texts::{MenuTexts, Texts};
+
 const TEXT: Color = Color::srgb_u8(0xE6, 0xEC, 0xF3);
 pub const MUTED_TEXT: Color = Color::srgb_u8(0xA9, 0xB4, 0xC0);
 const DISABLED_TEXT: Color = Color::srgb_u8(0x5F, 0x69, 0x75);
@@ -65,7 +67,7 @@ struct Fonts {
     monitor: Handle<Font>,
 }
 
-fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
+fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>, texts: Res<Texts>) {
     let fonts = Fonts {
         label: assets.load("fonts/BarlowCondensed-SemiBold.ttf"),
         title: assets.load("fonts/BarlowCondensed-BoldItalic.ttf"),
@@ -89,14 +91,14 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
             ColorStop::percent(Color::srgba(0.020, 0.027, 0.039, 0.50), 100),
         ])),
         children![
-            title_and_buttons(&fonts),
-            test_card_monitor(&fonts),
-            footer(&fonts),
+            title_and_buttons(&fonts, &texts.menu),
+            test_card_monitor(&fonts, &texts.menu),
+            footer(&fonts, &texts.menu),
         ],
     ));
 }
 
-fn title_and_buttons(fonts: &Fonts) -> impl Bundle {
+fn title_and_buttons(fonts: &Fonts, texts: &MenuTexts) -> impl Bundle {
     (
         Node {
             position_type: PositionType::Absolute,
@@ -108,30 +110,20 @@ fn title_and_buttons(fonts: &Fonts) -> impl Bundle {
         },
         children![
             (
-                text(
-                    "ECHTZEIT-STRATEGIE · DEUTSCHLAND, SOMMER 1990",
-                    &fonts.label,
-                    27.0,
-                    AMBER
-                ),
+                text(&texts.genre, &fonts.label, 27.0, AMBER),
                 LetterSpacing::Px(4.0),
             ),
-            title_line("SENDE", TITLE_BLUE, fonts),
-            title_line("SCHLUSS", TITLE_ORANGE, fonts),
+            title_line(&texts.title_top, TITLE_BLUE, fonts),
+            title_line(&texts.title_bottom, TITLE_ORANGE, fonts),
             (
-                text(
-                    "Der Feind greift an.\nEin Arbeitskreis wurde gebildet.",
-                    &fonts.monitor,
-                    32.0,
-                    PHOSPHOR,
-                ),
+                text(&texts.motto, &fonts.monitor, 32.0, PHOSPHOR),
                 Node {
                     margin: UiRect::new(px(0), px(0), px(52), px(28)),
                     ..default()
                 },
             ),
             (
-                button("GEFECHT STARTEN", 67.0, 33.0, fonts),
+                button(&texts.start_battle, 67.0, 33.0, fonts),
                 AutoFocus,
                 TabIndex(0),
                 observe(|_: On<Activate>, mut screen: ResMut<NextState<Screen>>| {
@@ -139,15 +131,15 @@ fn title_and_buttons(fonts: &Fonts) -> impl Bundle {
                 }),
             ),
             (
-                button("EINSTELLUNGEN", 58.0, 27.0, fonts),
+                button(&texts.settings, 58.0, 27.0, fonts),
                 InteractionDisabled
             ),
             (
-                button("MITWIRKENDE UND LIZENZEN", 58.0, 27.0, fonts),
+                button(&texts.credits, 58.0, 27.0, fonts),
                 InteractionDisabled,
             ),
             (
-                button("BEENDEN", 58.0, 27.0, fonts),
+                button(&texts.quit, 58.0, 27.0, fonts),
                 TabIndex(0),
                 observe(|_: On<Activate>, mut exit: MessageWriter<AppExit>| {
                     exit.write(AppExit::Success);
@@ -197,7 +189,7 @@ fn button(label: &str, height: f32, font_size: f32, fonts: &Fonts) -> impl Bundl
     )
 }
 
-fn test_card_monitor(fonts: &Fonts) -> impl Bundle {
+fn test_card_monitor(fonts: &Fonts, texts: &MenuTexts) -> impl Bundle {
     let colour_bars = [TEXT, AMBER, LASER, PHOSPHOR, FLIMMER, RED];
     let grey_bars = [0.95, 0.75, 0.55, 0.38, 0.2, 0.03].map(|grey| Color::srgb(grey, grey, grey));
     (
@@ -243,25 +235,20 @@ fn test_card_monitor(fonts: &Fonts) -> impl Bundle {
                         children![
                             bars(colour_bars, 56.0),
                             (
-                                text("SENDESCHLUSS", &fonts.label, 38.0, TEXT),
+                                text(&texts.test_card_title, &fonts.label, 38.0, TEXT),
                                 LetterSpacing::Px(4.0),
                             ),
                             bars(grey_bars, 40.0),
-                            text("23:59:49", &fonts.monitor, 28.0, PHOSPHOR),
+                            text(&texts.test_card_time, &fonts.monitor, 28.0, PHOSPHOR),
                         ],
                     ),
                     (
-                        text("KANAL 1 · KEIN PROGRAMM", &fonts.label, 19.0, MUTED_TEXT),
+                        text(&texts.test_card_channel, &fonts.label, 19.0, MUTED_TEXT),
                         LetterSpacing::Px(2.0),
                     ),
                 ],
             ),
-            text(
-                "Kniffka: Bitte wählen Sie. Die Auswahl wird protokolliert.",
-                &fonts.monitor,
-                25.0,
-                AMBER,
-            ),
+            text(&texts.hint, &fonts.monitor, 25.0, AMBER),
         ],
     )
 }
@@ -284,12 +271,8 @@ fn bars(colours: [Color; 6], height: f32) -> impl Bundle {
     )
 }
 
-fn footer(fonts: &Fonts) -> impl Bundle {
-    let version = concat!(
-        "VERSION ",
-        env!("CARGO_PKG_VERSION"),
-        " · EIN GEFECHT, EINE KARTE"
-    );
+fn footer(fonts: &Fonts, texts: &MenuTexts) -> impl Bundle {
+    let version = texts.version(env!("CARGO_PKG_VERSION"));
     (
         Node {
             position_type: PositionType::Absolute,
@@ -304,11 +287,11 @@ fn footer(fonts: &Fonts) -> impl Bundle {
         BorderColor::all(DARK_CHROME),
         children![
             (
-                text(version, &fonts.label, 19.0, MUTED_TEXT),
+                text(&version, &fonts.label, 19.0, MUTED_TEXT),
                 LetterSpacing::Px(1.5),
             ),
             (
-                text("ALLE ORTE SIND ERFUNDEN", &fonts.label, 19.0, MUTED_TEXT),
+                text(&texts.disclaimer, &fonts.label, 19.0, MUTED_TEXT),
                 LetterSpacing::Px(1.5),
             ),
         ],

@@ -6,6 +6,7 @@ use bevy::text::LetterSpacing;
 use crate::battle::{Battle, PLAYER, advance_battle};
 use crate::main_menu::{CHROME, GLASS, MUTED_TEXT, PHOSPHOR, Screen, text};
 use crate::selection::CoversMap;
+use crate::texts::Texts;
 
 pub struct AccountPlugin;
 
@@ -25,10 +26,15 @@ impl Plugin for AccountPlugin {
 #[derive(Component)]
 struct Balance;
 
-fn show_account(mut commands: Commands, assets: Res<AssetServer>, battle: Res<Battle>) {
+fn show_account(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    battle: Res<Battle>,
+    texts: Res<Texts>,
+) {
     let label = assets.load("fonts/BarlowCondensed-SemiBold.ttf");
     let monitor = assets.load("fonts/VT323-Regular.ttf");
-    let balance = in_marks(battle.credits(PLAYER));
+    let balance = texts.account.balance(&with_dots(battle.credits(PLAYER)));
     commands.spawn((
         DespawnOnExit(Screen::Battle),
         CoversMap,
@@ -49,7 +55,7 @@ fn show_account(mut commands: Commands, assets: Res<AssetServer>, battle: Res<Ba
         BorderColor::all(CHROME),
         children![
             (
-                text("HAUSHALTSMITTEL", &label, 20.0, MUTED_TEXT),
+                text(&texts.account.title, &label, 20.0, MUTED_TEXT),
                 LetterSpacing::Px(1.0),
             ),
             (Balance, text(&balance, &monitor, 44.0, PHOSPHOR)),
@@ -57,12 +63,17 @@ fn show_account(mut commands: Commands, assets: Res<AssetServer>, battle: Res<Ba
     ));
 }
 
-fn update_balance(battle: Res<Battle>, mut balance: Single<&mut Text, With<Balance>>) {
-    balance.set_if_neq(Text::new(in_marks(battle.credits(PLAYER))));
+fn update_balance(
+    battle: Res<Battle>,
+    texts: Res<Texts>,
+    mut balance: Single<&mut Text, With<Balance>>,
+) {
+    let amount = with_dots(battle.credits(PLAYER));
+    balance.set_if_neq(Text(texts.account.balance(&amount)));
 }
 
 /// With a dot between the thousands, as usual in German.
-fn in_marks(credits: u32) -> String {
+fn with_dots(credits: u32) -> String {
     let digits = credits.to_string();
     let mut amount = String::new();
     for (place, digit) in digits.chars().enumerate() {
@@ -71,7 +82,7 @@ fn in_marks(credits: u32) -> String {
         }
         amount.push(digit);
     }
-    amount + " DM"
+    amount
 }
 
 #[cfg(test)]
@@ -84,17 +95,18 @@ mod tests {
 
     use super::*;
     use crate::battle::{BattlePlugin, rules_of_the_game};
+    use crate::texts::german_texts;
 
     #[test]
     fn dots_separate_the_thousands() {
         for (credits, expected) in [
-            (0, "0 DM"),
-            (999, "999 DM"),
-            (3275, "3.275 DM"),
-            (100_000, "100.000 DM"),
-            (1_234_567, "1.234.567 DM"),
+            (0, "0"),
+            (999, "999"),
+            (3275, "3.275"),
+            (100_000, "100.000"),
+            (1_234_567, "1.234.567"),
         ] {
-            assert_eq!(in_marks(credits), expected);
+            assert_eq!(with_dots(credits), expected);
         }
     }
 
@@ -106,6 +118,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), StatesPlugin))
             .init_asset::<Font>()
+            .insert_resource(german_texts())
             // Four steps of the simulation per picture
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 200,
@@ -133,7 +146,7 @@ mod tests {
             app.update();
         }
         assert!(credits(&app) > 0);
-        let expected = in_marks(credits(&app));
+        let expected = with_dots(credits(&app)) + " DM";
         assert_eq!(shown(&mut app), [expected]);
 
         app.insert_resource(NextState::Pending(Screen::MainMenu));
