@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 #[cfg(test)]
 use sim::buildings::BuildingRules;
+#[cfg(test)]
+use sim::flimmer::FlimmerRules;
 use sim::map::{Cell, Map};
 use sim::rules::Rules;
 use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Target, Unit, UnitId};
@@ -134,6 +136,7 @@ pub fn rules_of_the_game() -> Rules {
         units: UnitRules::from_ron(include_str!("../../../assets/rules/units.ron")).unwrap(),
         buildings: BuildingRules::from_ron(include_str!("../../../assets/rules/buildings.ron"))
             .unwrap(),
+        flimmer: FlimmerRules::from_ron(include_str!("../../../assets/rules/flimmer.ron")).unwrap(),
     }
 }
 

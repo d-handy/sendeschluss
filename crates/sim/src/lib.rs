@@ -7,6 +7,7 @@ pub mod angle;
 pub mod buildings;
 pub mod checksum;
 mod combat;
+pub mod flimmer;
 mod group;
 pub mod map;
 mod occupancy;

@@ -62,6 +62,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the list `buildings`, and the health is in `assets/rules/buildings.ron` (#20).
 - Units attack buildings in range if there is no enemy unit, and after an order. The range counts to the closest edge.
   When a building is destroyed, units can drive through its cells (#20).
+- `sim` knows Flimmer fields, written as `*` in map files. All units can cross them. Harvested cells slowly grow back,
+  but fields do not spread. The values are in `assets/rules/flimmer.ron` (#21).
 
 ### Changed
 

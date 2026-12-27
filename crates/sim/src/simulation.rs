@@ -8,8 +8,9 @@ use crate::angle::Angle;
 use crate::buildings::{Building, BuildingId};
 use crate::checksum::checksum;
 use crate::combat::{fight, follow_orders};
+use crate::flimmer::{FlimmerCell, grow};
 use crate::group;
-use crate::map::{Cell, Map, StartUnit};
+use crate::map::{Cell, Map, StartUnit, Terrain};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::find_path;
 use crate::random::Random;
@@ -360,6 +361,8 @@ struct State {
     random: Random,
     units: Vec<Unit>,
     buildings: Vec<Building>,
+    /// The cells of all fields, row by row.
+    flimmer: Vec<FlimmerCell>,
     /// Units that need a path, in the order in which they asked for it.
     path_requests: VecDeque<UnitId>,
 }
@@ -374,7 +377,8 @@ pub struct Simulation {
 }
 
 impl Simulation {
-    /// Places the start units and the buildings of the map and numbers each kind in this order, starting at 0.
+    /// Places the start units and the buildings of the map and numbers each kind in this order, starting at 0. All
+    /// Flimmer fields are full.
     pub fn new(map: Map, rules: Rules, seed: u64) -> Self {
         let units = (0..)
             .zip(map.start_units())
@@ -384,6 +388,14 @@ impl Simulation {
             .zip(map.buildings())
             .map(|(id, start)| Building::new(BuildingId(id), start, &rules.buildings))
             .collect();
+        let flimmer = map
+            .cells_row_by_row()
+            .filter(|cell| map.terrain(cell.x.into(), cell.y.into()) == Some(Terrain::Flimmer))
+            .map(|cell| FlimmerCell {
+                cell,
+                amount: rules.flimmer.amount_per_cell(),
+            })
+            .collect();
         Self {
             map,
             rules,
@@ -392,6 +404,7 @@ impl Simulation {
                 random: Random::new(seed),
                 units,
                 buildings,
+                flimmer,
                 path_requests: VecDeque::new(),
             },
             shots: Vec::new(),
@@ -438,6 +451,11 @@ impl Simulation {
         );
         self.remove_ruins();
         self.state.step += 1;
+        grow(
+            &mut self.state.flimmer,
+            self.state.step,
+            &self.rules.flimmer,
+        );
     }
 
     /// Removes destroyed buildings and lets units drive through their cells.
@@ -583,6 +601,11 @@ impl Simulation {
 
     pub fn buildings(&self) -> &[Building] {
         &self.state.buildings
+    }
+
+    /// The cells of all Flimmer fields, also the empty ones, row by row.
+    pub fn flimmer(&self) -> &[FlimmerCell] {
+        &self.state.flimmer
     }
 
     /// Shots of the last step. Units and buildings that they have destroyed no longer exist.
@@ -909,6 +932,34 @@ mod tests {
 
         let other = beside_a_building(kind, "(side: Blue, building: Kaserne, cell: (5, 4))");
         assert_ne!(simulation.checksum(), other.checksum());
+    }
+
+    #[test]
+    fn harvested_flimmer_grows_back_but_does_not_spread() {
+        let mut simulation = simulation_with(&["*..", "..*"], &[]);
+        let full = simulation.rules().flimmer.amount_per_cell();
+        let growth_steps = simulation.rules().flimmer.growth_steps();
+        let fields = |simulation: &Simulation| -> Vec<_> {
+            let cells = simulation.flimmer().iter();
+            cells
+                .map(|flimmer| ((flimmer.cell.x, flimmer.cell.y), flimmer.amount))
+                .collect()
+        };
+        assert_eq!(fields(&simulation), [((0, 0), full), ((2, 1), full)]);
+
+        let untouched = simulation.checksum();
+        assert_eq!(simulation.state.flimmer[1].harvest(full), full);
+        assert_eq!(fields(&simulation), [((0, 0), full), ((2, 1), 0)]);
+        assert_ne!(simulation.checksum(), untouched);
+
+        for _ in 0..3 * growth_steps {
+            simulation.advance(&[]);
+        }
+        assert_eq!(fields(&simulation), [((0, 0), full), ((2, 1), 3)]);
+        for _ in 0..full * growth_steps {
+            simulation.advance(&[]);
+        }
+        assert_eq!(fields(&simulation), [((0, 0), full), ((2, 1), full)]);
     }
 
     #[test]
