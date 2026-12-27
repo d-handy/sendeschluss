@@ -6,6 +6,7 @@ mod effects;
 mod health_bars;
 mod lighting;
 mod main_menu;
+mod measurement;
 mod orders;
 mod outline;
 mod overlay;
@@ -21,7 +22,7 @@ use std::fs;
 
 use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
-use bevy::window::WindowMode;
+use bevy::window::{PresentMode, WindowMode};
 use sim::map::Map;
 use sim::units::UnitRules;
 
@@ -33,6 +34,7 @@ use crate::effects::EffectsPlugin;
 use crate::health_bars::HealthBarsPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
+use crate::measurement::MeasurementPlugin;
 use crate::orders::OrdersPlugin;
 use crate::outline::OutlinePlugin;
 use crate::overlay::OverlayPlugin;
@@ -44,10 +46,32 @@ use crate::units::UnitsPlugin;
 /// Name of the map file that is loaded if the command line names none.
 const DEFAULT_MAP: &str = "manoever";
 const UNIT_RULES_PATH: &str = "assets/rules/units.ron";
+/// Argument that measures the frame rate on the map instead of starting a match.
+const MEASURE_FLAG: &str = "--measure";
+
+#[derive(Debug, PartialEq)]
+struct Options {
+    map_name: String,
+    is_measuring: bool,
+}
+
+impl Options {
+    fn parse(arguments: impl Iterator<Item = String>) -> Self {
+        let (flags, names): (Vec<_>, Vec<_>) =
+            arguments.partition(|argument| argument == MEASURE_FLAG);
+        Self {
+            map_name: names
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| DEFAULT_MAP.into()),
+            is_measuring: !flags.is_empty(),
+        }
+    }
+}
 
 fn main() -> AppExit {
-    let map_name = env::args().nth(1);
-    let (map, rules) = match load_match(map_name.as_deref().unwrap_or(DEFAULT_MAP)) {
+    let options = Options::parse(env::args().skip(1));
+    let (map, rules) = match load_match(&options.map_name) {
         Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("{error}");
@@ -55,36 +79,47 @@ fn main() -> AppExit {
         }
     };
     let map_size = Vec2::new(map.width() as f32, map.height() as f32);
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Sendeschluss".into(),
-                mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
-                ..default()
-            }),
-            ..default()
-        }))
-        .add_plugins((
-            CameraPlugin {
-                map_size,
-                battle_start: centre_of_own_units(&map),
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Sendeschluss".into(),
+            mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+            present_mode: if options.is_measuring {
+                PresentMode::AutoNoVsync
+            } else {
+                PresentMode::default()
             },
-            PixelViewPlugin,
-            LightingPlugin,
-            OutlinePlugin,
-            TerrainPlugin { map: map.clone() },
-            BattlePlugin { map, rules },
-            UnitsPlugin,
-            AnimationPlugin,
-            EffectsPlugin,
-            DestructionPlugin,
-            SelectionPlugin,
-            OrdersPlugin,
-            HealthBarsPlugin,
-            OverlayPlugin,
-            MainMenuPlugin,
-        ))
-        .run()
+            ..default()
+        }),
+        ..default()
+    }))
+    .add_plugins((
+        CameraPlugin {
+            map_size,
+            battle_start: centre_of_own_units(&map),
+            is_movable: !options.is_measuring,
+        },
+        PixelViewPlugin,
+        LightingPlugin,
+        OutlinePlugin,
+        TerrainPlugin { map: map.clone() },
+        BattlePlugin { map, rules },
+        UnitsPlugin,
+        AnimationPlugin,
+        EffectsPlugin,
+        DestructionPlugin,
+        SelectionPlugin,
+        OrdersPlugin,
+        HealthBarsPlugin,
+        OverlayPlugin,
+        MainMenuPlugin,
+    ));
+    if options.is_measuring {
+        app.add_plugins(MeasurementPlugin {
+            map_name: options.map_name,
+        });
+    }
+    app.run()
 }
 
 fn load_match(map_name: &str) -> Result<(Map, UnitRules), String> {
@@ -116,8 +151,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_the_map_and_the_measuring_mode_from_the_command_line() {
+        for (arguments, map_name, is_measuring) in [
+            (vec![], DEFAULT_MAP, false),
+            (vec!["testgefecht"], "testgefecht", false),
+            (vec!["--measure"], DEFAULT_MAP, true),
+            (vec!["leistungstest", "--measure"], "leistungstest", true),
+            (vec!["--measure", "leistungstest"], "leistungstest", true),
+        ] {
+            let options = Options::parse(arguments.iter().map(ToString::to_string));
+            let expected = Options {
+                map_name: map_name.into(),
+                is_measuring,
+            };
+            assert_eq!(options, expected, "{arguments:?}");
+        }
+    }
+
+    #[test]
     fn loads_maps_by_the_name_of_their_file() {
-        for name in [DEFAULT_MAP, "truppenuebungsplatz", "testgefecht"] {
+        for name in [
+            DEFAULT_MAP,
+            "truppenuebungsplatz",
+            "testgefecht",
+            "leistungstest",
+        ] {
             if let Err(error) = load_match(name) {
                 panic!("{error}");
             }

@@ -56,6 +56,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Units that are sent on an attack move together drive as fast as the slowest of them (#19).
 - Soldiers in woods take half the damage. Units prefer targets without cover (#87).
 - Soldiers walk, and the wheels of vehicles turn as fast as they drive (#88).
+- With `--measure`, `game` measures the frame rate and the time per simulation step on a map. The map `leistungstest`
+  has 200 units for this. `docs/performance.md` contains the results (#91).
 
 ### Changed
 
