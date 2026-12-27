@@ -17,7 +17,7 @@ chrome edges, neon tubes and CRT monitors. Forms on file paper appear outside th
 |---|---|---|
 | World | 960 × 540, scaled 2× to 1920 × 1080 | Nearest neighbour |
 | Interface | Native 1920 × 1080 | Sharp text and edges |
-| Portraits | 96 × 96, shown at 1× in battle and 2× to 5× in menus | Nearest neighbour |
+| Portraits | 96 × 96, shown at 2× in battle and 2× to 5× in menus | Nearest neighbour |
 
 ## From model to pixel
 
@@ -67,7 +67,7 @@ Variant A is the chosen layout. Variant B (one bar along the bottom) is kept as 
 |---|---|---|
 | Top bar | Left 16, top 12, 1548 × 48 | Map name, time of day, match clock, menu button (F10) |
 | Sidebar | Right edge, 340 wide, full height | Team, account, minimap 304 × 304, power, three tabs, build tiles, rally point. The sell button follows after version 1. |
-| Announcer | Left 16, bottom 16, 500 wide | Kniffka's portrait (96 × 96) and his current message |
+| Announcer | Left 16, bottom 16, 500 wide | Kniffka's portrait (96 × 96 at 2×), his name and his current message |
 | Selection | Left 532, bottom 16, 1032 wide | Control group, name, role, health bars, unit line, commands |
 
 Build tiles are 146 wide and show the rendered model (64 × 48 at 2×). Tabs: buildings, infantry, vehicles.

@@ -14,16 +14,16 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, observe};
 
 const TEXT: Color = Color::srgb_u8(0xE6, 0xEC, 0xF3);
-const MUTED_TEXT: Color = Color::srgb_u8(0xA9, 0xB4, 0xC0);
+pub const MUTED_TEXT: Color = Color::srgb_u8(0xA9, 0xB4, 0xC0);
 const DISABLED_TEXT: Color = Color::srgb_u8(0x5F, 0x69, 0x75);
-const CHROME: Color = Color::srgb_u8(0xAE, 0xB9, 0xC6);
+pub const CHROME: Color = Color::srgb_u8(0xAE, 0xB9, 0xC6);
 const DARK_CHROME: Color = Color::srgb_u8(0x4A, 0x54, 0x62);
 pub const PHOSPHOR: Color = Color::srgb_u8(0x4D, 0xFF, 0x9A);
 pub const AMBER: Color = Color::srgb_u8(0xFF, 0xB6, 0x27);
 const FLIMMER: Color = Color::srgb_u8(0xFF, 0x3D, 0xCB);
 const LASER: Color = Color::srgb_u8(0x5C, 0xE8, 0xFF);
 pub const RED: Color = Color::srgb_u8(0xFF, 0x5A, 0x4D);
-const GLASS: Color = Color::srgba(0.031, 0.043, 0.067, 0.93);
+pub const GLASS: Color = Color::srgba(0.031, 0.043, 0.067, 0.93);
 const TITLE_BLUE: Color = Color::srgb_u8(0xA9, 0xC8, 0xFF);
 const TITLE_ORANGE: Color = Color::srgb_u8(0xFF, 0xC4, 0x85);
 
@@ -324,7 +324,7 @@ fn footer(fonts: &Fonts) -> impl Bundle {
     )
 }
 
-fn text(content: &str, font: &Handle<Font>, size: f32, colour: Color) -> impl Bundle + use<> {
+pub fn text(content: &str, font: &Handle<Font>, size: f32, colour: Color) -> impl Bundle + use<> {
     (
         Text::new(content),
         TextFont::from(font).with_font_size(size),

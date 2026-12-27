@@ -68,6 +68,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   start as soon as their side has a refinery. Every unit of Flimmer earns one credit. A right click sends them to a
   field or to the refinery. After any other order, they wait (#22).
 - The training ground has a field of Flimmer and a refinery (#22).
+- Stabsfeldwebel Kniffka greets the player with his portrait and a message at the start of the battle. Clicks on the
+  panel do not reach the units below (#102).
 
 ### Changed
 

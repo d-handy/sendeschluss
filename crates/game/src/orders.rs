@@ -117,7 +117,7 @@ fn give_orders(
     if !mouse.just_pressed(button) || selection.units.is_empty() {
         return;
     }
-    let Some(place) = pointer.cursor.position() else {
+    let Some(place) = pointer.cursor.uncovered_position() else {
         return;
     };
     mode.0 = false;
@@ -196,7 +196,7 @@ fn choose_cursor(
     window: Single<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,
 ) {
     let is_over_enemy = || {
-        let place = pointer.cursor.position();
+        let place = pointer.cursor.uncovered_position();
         place.is_some_and(|place| pointer.enemy_at(place).is_some())
     };
     let attacks = mode.0 || (battle.has_armed(&selection.units) && is_over_enemy());
@@ -232,6 +232,7 @@ mod tests {
     use crate::battle::{BattlePlugin, rules_of_the_game};
     use crate::camera::WorldCamera;
     use crate::pixel_view::ViewLayout;
+    use crate::selection::CoversMap;
 
     // Numbers of units on the training ground
     const HAMSTER: UnitId = UnitId(0);
@@ -323,6 +324,27 @@ mod tests {
             target: Target::Unit(ENEMY)
         }));
         assert!(shows_crosshair(&mut app));
+    }
+
+    #[test]
+    fn clicks_on_the_interface_give_no_orders() {
+        let mut app = app(&[SPITZMAUS]);
+        let corner = WorldCamera::at_start().corner_pixel().as_vec2();
+        app.world_mut().spawn((
+            CoversMap,
+            ComputedNode {
+                size: Vec2::splat(40.0),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(ENEMY_PLACE * pixels_per_cell() - corner),
+        ));
+        assert_eq!(click(&mut app, MouseButton::Right, ENEMY_PLACE), NO_ORDERS);
+        assert!(!shows_crosshair(&mut app));
+
+        press(&mut app, ATTACK_MOVE_KEY);
+        assert_eq!(click(&mut app, MouseButton::Left, ENEMY_PLACE), NO_ORDERS);
+        // The attack move still waits for a click on the map.
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND).len(), 1);
     }
 
     #[test]
