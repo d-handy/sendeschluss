@@ -11,6 +11,7 @@ use crate::main_menu::{PHOSPHOR, RED, Screen};
 use crate::overlay::{Overlay, corners, place_overlays};
 use crate::pixel_view::PixelView;
 use crate::selection::{Frames, MapCursor, Selection, select_units};
+use crate::sounds::PlaySound;
 
 const ATTACK_MOVE_KEY: KeyCode = KeyCode::KeyA;
 const STOP_KEY: KeyCode = KeyCode::KeyS;
@@ -64,6 +65,7 @@ struct Pointer<'w, 's> {
 }
 
 fn read_keys(
+    mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     selection: Res<Selection>,
     mut battle: ResMut<Battle>,
@@ -72,7 +74,8 @@ fn read_keys(
     if keys.just_pressed(ATTACK_MOVE_KEY) {
         mode.0 = true;
     }
-    if keys.just_pressed(STOP_KEY) {
+    if keys.just_pressed(STOP_KEY) && !selection.units.is_empty() {
+        commands.trigger(PlaySound::click());
         battle.order_stop(&selection.units);
         mode.0 = false;
     }
@@ -133,6 +136,7 @@ fn give_orders(
             (Goal::Place(place), area, PHOSPHOR)
         }
     };
+    commands.trigger(PlaySound::click());
     commands.spawn((
         OrderMark {
             goal,
@@ -221,6 +225,8 @@ mod tests {
     use crate::camera::WorldCamera;
     use crate::pixel_view::ViewLayout;
     use crate::selection::CoversMap;
+    use crate::sounds::Sound;
+    use crate::sounds::recording::{record_sounds, take_sounds};
     use crate::units::DisplayedUnit;
 
     // Numbers of units on the training ground
@@ -416,5 +422,19 @@ mod tests {
             press(&mut app, STOP_KEY),
             [HAMSTER, SPITZMAUS].map(|unit| Command::Stop { unit })
         );
+    }
+
+    #[test]
+    fn only_orders_click() {
+        for (selected, sounds) in [(vec![SPITZMAUS], vec![Sound::Click]), (vec![], vec![])] {
+            let mut app = app(&selected);
+            record_sounds(&mut app);
+            click(&mut app, MouseButton::Right, GROUND);
+            assert_eq!(take_sounds(app.world_mut()), sounds);
+            click(&mut app, MouseButton::Left, GROUND);
+            assert!(take_sounds(app.world_mut()).is_empty());
+            press(&mut app, STOP_KEY);
+            assert_eq!(take_sounds(app.world_mut()), sounds);
+        }
     }
 }

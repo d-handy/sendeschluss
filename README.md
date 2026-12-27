@@ -78,6 +78,7 @@ cargo run --release -p game -- leistungstest --measure
 | A, then left click | Attack move: drive to a place together, as fast as the slowest unit, and fight the enemies on the way. A right click or Esc cancels it. |
 | S | Stop the selected units |
 | F10 | Return from the battle to the menu |
+| + and - | Change the volume of the sound effects. The music keeps its volume. |
 
 Soldiers in woods take half the damage, and vehicles cannot follow them there.
 
@@ -101,8 +102,8 @@ cargo test --workspace
 
 - `crates/sim`: game rules, without Bevy and without floating-point arithmetic
 - `crates/game`: display and input
-- `assets`: maps, fonts and placeholder images
-- `tools`: scripts that generate the placeholders, the banners and the colour palette
+- `assets`: maps, fonts, music, sounds and placeholder images
+- `tools`: scripts that generate the placeholders, the sounds, the banners and the colour palette
 
 ## Licence
 
