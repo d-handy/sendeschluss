@@ -74,6 +74,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   training ground has a small base and two enemy buildings (#23).
 - A right click on an enemy building attacks it. Damaged buildings show a health bar, and destroyed ones sink into the
   ground under explosions (#23).
+- `game` shows Flimmer fields as glowing crystals. They shrink while Hamsters harvest them and grow back. The cheeks of a
+  Hamster glow while it has Flimmer on board (#24).
+- The credits of the player are on screen during the battle (#24).
 
 ### Changed
 

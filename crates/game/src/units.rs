@@ -14,11 +14,15 @@ use sim::units::{Side, UnitKind};
 
 use crate::battle::{Battle, advance_battle};
 use crate::camera::pixels_per_cell;
-use crate::main_menu::Screen;
+use crate::main_menu::{FLIMMER, Screen};
 use crate::outline::{DarkOutline, OutlinedMaterial};
 
 /// Name of the material that shows the side. The models have it in blue.
 pub const TEAM_MATERIAL: &str = "team";
+/// Name of the material of the cheeks of a Hamster. The model has them empty.
+const LOAD_MATERIAL: &str = "load";
+/// Share of its colour that a full cheek emits, as in `tools/placeholders/models.py`.
+const LOAD_GLOW: f32 = 0.5;
 /// Name of the part of a model that turns towards the target.
 const TURRET_PART: &str = "turret";
 /// The red of `tools/placeholders/models.py`.
@@ -42,7 +46,7 @@ impl Plugin for UnitsPlugin {
             .add_observer(find_turret)
             .add_systems(
                 FixedUpdate,
-                follow_simulation
+                (follow_simulation, show_loads)
                     .after(advance_battle)
                     .run_if(in_state(Screen::Battle)),
             )
@@ -297,8 +301,17 @@ fn spawn_units(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetSer
     }
 }
 
-/// The material in the model and whether it shows the red side.
-type MaterialKey = (AssetId<StandardMaterial>, bool);
+/// How a surface differs from its model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Finish {
+    Unchanged,
+    RedTeam,
+    /// Cheeks of a Hamster with Flimmer on board.
+    Loaded,
+}
+
+/// The material in the model and its finish.
+type MaterialKey = (AssetId<StandardMaterial>, Finish);
 
 /// Outlined materials of the units and buildings. Equal parts share one, because Bevy draws them together only then.
 #[derive(SystemParam)]
@@ -313,9 +326,9 @@ impl ModelMaterials<'_, '_> {
     fn outlined(
         &mut self,
         original: &Handle<StandardMaterial>,
-        is_red: bool,
+        finish: Finish,
     ) -> Option<Handle<OutlinedMaterial>> {
-        let key = (original.id(), is_red);
+        let key = (original.id(), finish);
         if let Some(material) = self.shared.get(&key) {
             return Some(material.clone());
         }
@@ -323,9 +336,14 @@ impl ModelMaterials<'_, '_> {
             reflectance: 0.0,
             ..self.originals.get(original)?.clone()
         };
-        if is_red {
-            base.base_color = RED_TEAM;
-            base.emissive = RED_TEAM.to_linear() * TEAM_GLOW;
+        let new_colour = match finish {
+            Finish::Unchanged => None,
+            Finish::RedTeam => Some((RED_TEAM, TEAM_GLOW)),
+            Finish::Loaded => Some((FLIMMER, LOAD_GLOW)),
+        };
+        if let Some((colour, glow)) = new_colour {
+            base.base_color = colour;
+            base.emissive = colour.to_linear() * glow;
         }
         let material = self.outlined.add(OutlinedMaterial {
             base,
@@ -334,6 +352,14 @@ impl ModelMaterials<'_, '_> {
         self.shared.insert(key, material.clone());
         Some(material)
     }
+}
+
+/// Surface that shows whether a Hamster has Flimmer on board.
+#[derive(Component)]
+struct Cheek {
+    unit: Entity,
+    empty: Handle<OutlinedMaterial>,
+    loaded: Handle<OutlinedMaterial>,
 }
 
 /// Gives a loaded model its outline and the colour of its side.
@@ -352,14 +378,49 @@ fn dress_model(
         let Ok((name, original)) = surfaces.get(part) else {
             continue;
         };
-        let is_red = name.0 == TEAM_MATERIAL && team.0 == Side::Red;
-        let Some(material) = materials.outlined(&original.0, is_red) else {
+        let finish = if name.0 == TEAM_MATERIAL && team.0 == Side::Red {
+            Finish::RedTeam
+        } else {
+            Finish::Unchanged
+        };
+        let Some(material) = materials.outlined(&original.0, finish) else {
             continue;
         };
+        if name.0 == LOAD_MATERIAL
+            && let Some(loaded) = materials.outlined(&original.0, Finish::Loaded)
+        {
+            commands.entity(part).insert(Cheek {
+                unit: ready.entity,
+                empty: material.clone(),
+                loaded,
+            });
+        }
         commands
             .entity(part)
             .remove::<MeshMaterial3d<StandardMaterial>>()
             .insert(MeshMaterial3d(material));
+    }
+}
+
+fn show_loads(
+    battle: Res<Battle>,
+    displayed: Query<&DisplayedUnit>,
+    mut cheeks: Query<(&Cheek, &mut MeshMaterial3d<OutlinedMaterial>)>,
+) {
+    for (cheek, mut material) in &mut cheeks {
+        // The cheeks of a destroyed Hamster stay as they are.
+        let Ok(shown) = displayed.get(cheek.unit) else {
+            continue;
+        };
+        let mut loaded = battle.units().iter().filter(|unit| unit.load > 0);
+        let wanted = if loaded.any(|unit| unit.id == shown.id) {
+            &cheek.loaded
+        } else {
+            &cheek.empty
+        };
+        if material.0 != *wanted {
+            material.0 = wanted.clone();
+        }
     }
 }
 
@@ -617,11 +678,13 @@ mod tests {
         let team = originals.add(Color::srgb(0.1, 0.3, 0.9));
 
         let check = move |mut materials: ModelMaterials| {
-            let first = materials.outlined(&olive, false).unwrap();
-            assert_eq!(materials.outlined(&olive, false).unwrap(), first);
-            let blue = materials.outlined(&team, false).unwrap();
-            let red = materials.outlined(&team, true).unwrap();
-            assert_eq!(materials.outlined(&team, true).unwrap(), red);
+            let first = materials.outlined(&olive, Finish::Unchanged).unwrap();
+            let second = materials.outlined(&olive, Finish::Unchanged).unwrap();
+            assert_eq!(first, second);
+            let blue = materials.outlined(&team, Finish::Unchanged).unwrap();
+            let red = materials.outlined(&team, Finish::RedTeam).unwrap();
+            let second_red = materials.outlined(&team, Finish::RedTeam).unwrap();
+            assert_eq!(red, second_red);
 
             assert_eq!(materials.outlined.len(), 3);
             for (material, colour) in [
@@ -634,6 +697,64 @@ mod tests {
             }
         };
         world.run_system_once(check).unwrap();
+    }
+
+    #[test]
+    fn cheeks_show_whether_a_hamster_has_a_load() {
+        let map = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
+        let map = Map::from_ron(map).unwrap();
+        let rules = rules_of_the_game();
+        let mut app = App::new();
+        app.add_plugins(BattlePlugin { map, rules })
+            .init_resource::<Assets<OutlinedMaterial>>();
+        let world = app.world_mut();
+        let mut materials = world.resource_mut::<Assets<OutlinedMaterial>>();
+        let [empty, loaded] = [0, 1].map(|_| materials.add(OutlinedMaterial::default()));
+        let hamster = UnitId(0);
+        let unit = world.spawn(DisplayedUnit {
+            id: hamster,
+            side: Side::Blue,
+            kind: UnitKind::Hamster,
+        });
+        let unit = unit.id();
+        let cheek = Cheek {
+            unit,
+            empty: empty.clone(),
+            loaded: loaded.clone(),
+        };
+        let cheek = world.spawn((cheek, MeshMaterial3d(empty.clone()))).id();
+        let shown = |world: &mut World| {
+            world.run_system_once(show_loads).unwrap();
+            let material = world.get::<MeshMaterial3d<OutlinedMaterial>>(cheek);
+            material.unwrap().0.clone()
+        };
+        assert_eq!(shown(world), empty);
+
+        // The Hamster drives to the field without an order.
+        let has_load = |world: &World| {
+            let mut units = world.resource::<Battle>().units().iter();
+            units.any(|unit| unit.id == hamster && unit.load > 0)
+        };
+        for _ in 0..600 {
+            if has_load(world) {
+                break;
+            }
+            world.run_system_once(advance_battle).unwrap();
+        }
+        assert!(has_load(world));
+        assert_eq!(shown(world), loaded);
+    }
+
+    #[test]
+    fn model_of_the_hamster_has_cheeks() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let model = fs::read(assets.join(model_path(UnitKind::Hamster))).unwrap();
+        let name = format!("\"name\":\"{LOAD_MATERIAL}\"");
+        assert!(
+            model
+                .windows(name.len())
+                .any(|part| part == name.as_bytes())
+        );
     }
 
     #[test]

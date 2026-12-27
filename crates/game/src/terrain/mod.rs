@@ -4,7 +4,7 @@ mod canal;
 mod details;
 mod ground_texture;
 mod mesh_builder;
-mod noise;
+pub mod noise;
 mod props;
 mod roads;
 mod woods;
