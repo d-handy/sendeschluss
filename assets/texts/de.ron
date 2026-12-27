@@ -1,0 +1,32 @@
+// German texts of the game. The game replaces the names in curly brackets with values.
+(
+    window_title: "Sendeschluss",
+    menu: (
+        genre: "ECHTZEIT-STRATEGIE · DEUTSCHLAND, SOMMER 1990",
+        title_top: "SENDE",
+        title_bottom: "SCHLUSS",
+        motto: "Der Feind greift an.\nEin Arbeitskreis wurde gebildet.",
+        start_battle: "GEFECHT STARTEN",
+        settings: "EINSTELLUNGEN",
+        credits: "MITWIRKENDE UND LIZENZEN",
+        quit: "BEENDEN",
+        test_card_title: "SENDESCHLUSS",
+        test_card_time: "23:59:49",
+        test_card_channel: "KANAL 1 · KEIN PROGRAMM",
+        hint: "Kniffka: Bitte wählen Sie. Die Auswahl wird protokolliert.",
+        version: "VERSION {version} · EIN GEFECHT, EINE KARTE",
+        disclaimer: "ALLE ORTE SIND ERFUNDEN",
+    ),
+    announcer: (
+        name: "STABSFELDWEBEL KNIFFKA",
+        greeting: "Ihre Basis wird angegriffen! Für Support, ziehen Sie eine Nummer.",
+    ),
+    account: (
+        title: "HAUSHALTSMITTEL",
+        balance: "{amount} DM",
+    ),
+    volume: (
+        effects: "TON {percent} %",
+        music: "MUSIK {percent} %",
+    ),
+)

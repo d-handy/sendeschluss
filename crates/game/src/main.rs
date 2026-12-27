@@ -20,6 +20,7 @@ mod pixel_view;
 mod selection;
 mod sounds;
 mod terrain;
+mod texts;
 mod units;
 mod volume;
 
@@ -57,6 +58,7 @@ use crate::pixel_view::PixelViewPlugin;
 use crate::selection::SelectionPlugin;
 use crate::sounds::SoundsPlugin;
 use crate::terrain::TerrainPlugin;
+use crate::texts::Texts;
 use crate::units::UnitsPlugin;
 use crate::volume::VolumePlugin;
 
@@ -65,6 +67,7 @@ const DEFAULT_MAP: &str = "manoever";
 const UNIT_RULES_PATH: &str = "assets/rules/units.ron";
 const BUILDING_RULES_PATH: &str = "assets/rules/buildings.ron";
 const FLIMMER_RULES_PATH: &str = "assets/rules/flimmer.ron";
+const TEXTS_PATH: &str = "assets/texts/de.ron";
 /// Argument that measures the frame rate on the map instead of starting a match.
 const MEASURE_FLAG: &str = "--measure";
 
@@ -90,7 +93,9 @@ impl Options {
 
 fn main() -> AppExit {
     let options = Options::parse(env::args().skip(1));
-    let (map, rules) = match load_match(&options.map_name) {
+    let loaded = load_match(&options.map_name)
+        .and_then(|(map, rules)| Ok((map, rules, load(TEXTS_PATH, Texts::from_ron)?)));
+    let (map, rules, texts) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("{error}");
@@ -101,7 +106,7 @@ fn main() -> AppExit {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Sendeschluss".into(),
+            title: texts.window_title.clone(),
             mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
             present_mode: if options.is_measuring {
                 PresentMode::AutoNoVsync
@@ -112,6 +117,7 @@ fn main() -> AppExit {
         }),
         ..default()
     }))
+    .insert_resource(texts)
     .add_plugins((
         CameraPlugin {
             map_size,

@@ -82,6 +82,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Two electronic tracks play in turn during the battle: "Technomania101" by Fupi and "Sassy Sultan" by iamoneabe. Ctrl
   with + and - changes the volume of the music, and the music fades out when the player enters or leaves the battle
   (#63).
+- All visible texts come from the language file `assets/texts/de.ron`. If one is missing or unknown, the game names it and
+  does not start (#25).
 
 ### Changed
 
