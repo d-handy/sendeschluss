@@ -1,7 +1,9 @@
 //! Shows the units of the simulation and moves them smoothly between its steps.
 
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
+use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
@@ -285,6 +287,45 @@ fn spawn_units(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetSer
     }
 }
 
+/// The material in the model and whether it shows the red side.
+type MaterialKey = (AssetId<StandardMaterial>, bool);
+
+/// Outlined materials of the units. Equal parts share one, because Bevy draws them together only then.
+#[derive(SystemParam)]
+struct UnitMaterials<'w, 's> {
+    originals: Res<'w, Assets<StandardMaterial>>,
+    outlined: ResMut<'w, Assets<OutlinedMaterial>>,
+    shared: Local<'s, HashMap<MaterialKey, Handle<OutlinedMaterial>>>,
+}
+
+impl UnitMaterials<'_, '_> {
+    /// Returns `None` if the material of the model is not loaded.
+    fn outlined(
+        &mut self,
+        original: &Handle<StandardMaterial>,
+        is_red: bool,
+    ) -> Option<Handle<OutlinedMaterial>> {
+        let key = (original.id(), is_red);
+        if let Some(material) = self.shared.get(&key) {
+            return Some(material.clone());
+        }
+        let mut base = StandardMaterial {
+            reflectance: 0.0,
+            ..self.originals.get(original)?.clone()
+        };
+        if is_red {
+            base.base_color = RED_TEAM;
+            base.emissive = RED_TEAM.to_linear() * TEAM_GLOW;
+        }
+        let material = self.outlined.add(OutlinedMaterial {
+            base,
+            extension: DarkOutline::default(),
+        });
+        self.shared.insert(key, material.clone());
+        Some(material)
+    }
+}
+
 /// Gives a loaded model its outline and the colour of its side.
 fn dress_model(
     ready: On<WorldInstanceReady>,
@@ -292,34 +333,23 @@ fn dress_model(
     units: Query<&DisplayedUnit>,
     children: Query<&Children>,
     surfaces: Query<(&GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
-    materials: Res<Assets<StandardMaterial>>,
-    mut outlined_materials: ResMut<Assets<OutlinedMaterial>>,
+    mut materials: UnitMaterials,
 ) {
     let Ok(unit) = units.get(ready.entity) else {
         return;
     };
     for part in children.iter_descendants(ready.entity) {
-        let Ok((name, material)) = surfaces.get(part) else {
+        let Ok((name, original)) = surfaces.get(part) else {
             continue;
         };
-        let Some(material) = materials.get(&material.0) else {
+        let is_red = name.0 == TEAM_MATERIAL && unit.side == Side::Red;
+        let Some(material) = materials.outlined(&original.0, is_red) else {
             continue;
         };
-        let mut base = StandardMaterial {
-            reflectance: 0.0,
-            ..material.clone()
-        };
-        if name.0 == TEAM_MATERIAL && unit.side == Side::Red {
-            base.base_color = RED_TEAM;
-            base.emissive = RED_TEAM.to_linear() * TEAM_GLOW;
-        }
         commands
             .entity(part)
             .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert(MeshMaterial3d(outlined_materials.add(OutlinedMaterial {
-                base,
-                extension: DarkOutline::default(),
-            })));
+            .insert(MeshMaterial3d(material));
     }
 }
 
@@ -388,6 +418,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use bevy::ecs::system::RunSystemOnce;
     use sim::map::Map;
     use sim::units::UnitRules;
 
@@ -541,6 +572,35 @@ mod tests {
             assert_eq!(entity.contains::<Destroyed>(), is_destroyed);
             assert_eq!(entity.contains::<DisplayedUnit>(), !is_destroyed);
         }
+    }
+
+    #[test]
+    fn equal_parts_share_a_material_and_the_red_side_has_its_own() {
+        let mut world = World::new();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<OutlinedMaterial>>();
+        let mut originals = world.resource_mut::<Assets<StandardMaterial>>();
+        let olive = originals.add(Color::srgb(0.4, 0.5, 0.3));
+        let team = originals.add(Color::srgb(0.1, 0.3, 0.9));
+
+        let check = move |mut materials: UnitMaterials| {
+            let first = materials.outlined(&olive, false).unwrap();
+            assert_eq!(materials.outlined(&olive, false).unwrap(), first);
+            let blue = materials.outlined(&team, false).unwrap();
+            let red = materials.outlined(&team, true).unwrap();
+            assert_eq!(materials.outlined(&team, true).unwrap(), red);
+
+            assert_eq!(materials.outlined.len(), 3);
+            for (material, colour) in [
+                (first, Color::srgb(0.4, 0.5, 0.3)),
+                (blue, Color::srgb(0.1, 0.3, 0.9)),
+                (red, RED_TEAM),
+            ] {
+                let material = materials.outlined.get(&material).unwrap();
+                assert_eq!(material.base.base_color, colour);
+            }
+        };
+        world.run_system_once(check).unwrap();
     }
 
     #[test]
