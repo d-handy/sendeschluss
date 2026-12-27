@@ -9,6 +9,7 @@ use sim::simulation::{Shot, Target};
 use sim::units::{UnitKind, WeaponKind};
 
 use crate::battle::Battle;
+use crate::buildings::DisplayedBuilding;
 use crate::main_menu::Screen;
 use crate::units::{Destroyed, DisplayedUnit, Motion, follow_simulation, place_units};
 
@@ -152,7 +153,7 @@ fn create_assets(
     });
 }
 
-/// Flies to its target and follows it if it moves.
+/// Flies to its target and follows it if it is a unit.
 #[derive(Component)]
 struct Projectile {
     from: Vec3,
@@ -226,12 +227,9 @@ fn show_shots(
     mut queue: ResMut<ShotQueue>,
     displayed: Query<(Entity, &DisplayedUnit, &Motion)>,
     destroyed: Query<(Entity, &Destroyed, &Motion)>,
+    buildings: Query<(Entity, &DisplayedBuilding)>,
 ) {
     for shot in queue.delay(battle.shots()) {
-        // The game does not show buildings yet.
-        let Target::Unit(target) = shot.target else {
-            continue;
-        };
         let find = |id| {
             // Units that the shots of this step have destroyed are still visible.
             let destroyed = destroyed
@@ -242,9 +240,18 @@ fn show_shots(
                 .chain(destroyed)
                 .find(|(_, unit, _)| unit.id == id)
         };
-        if let (Some(shooter), Some(target)) = (find(shot.shooter), find(target)) {
-            let shooter = (shooter.0, shooter.1.kind, shooter.2);
-            let target = (target.0, target.2);
+        let Some((shooter, DisplayedUnit { kind, .. }, motion)) = find(shot.shooter) else {
+            continue;
+        };
+        let target = match shot.target {
+            Target::Unit(id) => find(id).map(|(entity, _, motion)| (entity, motion.centre(1.0))),
+            Target::Building(id) => buildings
+                .iter()
+                .find(|(_, building)| building.id == id)
+                .map(|(entity, building)| (entity, building.hit_point(motion.muzzle(*kind, 1.0)))),
+        };
+        if let Some(target) = target {
+            let shooter = (shooter, *kind, motion);
             show_shot(&mut commands, &assets, shot.weapon, shooter, target);
         }
     }
@@ -255,10 +262,9 @@ fn show_shot(
     assets: &EffectAssets,
     weapon: WeaponKind,
     (shooter, kind, shooter_motion): (Entity, UnitKind, &Motion),
-    (target, target_motion): (Entity, &Motion),
+    (target, to): (Entity, Vec3),
 ) {
     let from = shooter_motion.muzzle(kind, 1.0);
-    let to = target_motion.centre(1.0);
     let bullet = |delay: f32, length: f32| Projectile {
         from,
         to,
@@ -409,7 +415,7 @@ fn show_impact(commands: &mut Commands, assets: &EffectAssets, place: Vec3, is_r
     }
 }
 
-/// Explosion of a vehicle. Nothing of it remains.
+/// Explosion of a vehicle or of a part of a building.
 pub fn show_explosion(commands: &mut Commands, assets: &EffectAssets, place: Vec3) {
     commands.spawn((
         Particle::flash(place, 0.9, 0.0),
@@ -584,7 +590,7 @@ mod tests {
                 &assets,
                 weapon,
                 (shooter.0, UnitKind::Vielfrass, &shooter.1),
-                (target.0, &target.1),
+                (target.0, target.1.centre(1.0)),
             );
             world.flush();
             let count = |world: &mut World| {

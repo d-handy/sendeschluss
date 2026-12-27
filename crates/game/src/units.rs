@@ -8,6 +8,7 @@ use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 use sim::angle::Angle;
+use sim::buildings::Building;
 use sim::simulation::{Position, Target, Unit, UnitId};
 use sim::units::{Side, UnitKind};
 
@@ -17,12 +18,12 @@ use crate::main_menu::Screen;
 use crate::outline::{DarkOutline, OutlinedMaterial};
 
 /// Name of the material that shows the side. The models have it in blue.
-const TEAM_MATERIAL: &str = "team";
+pub const TEAM_MATERIAL: &str = "team";
 /// Name of the part of a model that turns towards the target.
 const TURRET_PART: &str = "turret";
 /// The red of `tools/placeholders/models.py`.
 const RED_TEAM: Color = Color::srgb(0.92, 0.20, 0.16);
-/// Share of its colour that a team plate emits, as in `tools/models/units.py`.
+/// Share of its colour that a team plate emits, as in `tools/models/shapes.py`.
 const TEAM_GLOW: f32 = 0.22;
 
 /// A full turn takes one second. The simulation only knows the direction of turrets, so this is only for show.
@@ -55,6 +56,10 @@ pub struct DisplayedUnit {
     pub side: Side,
     pub kind: UnitKind,
 }
+
+/// The side whose colour the model of this unit or building shows.
+#[derive(Component)]
+pub struct TeamColour(pub Side);
 
 /// Replaces [`DisplayedUnit`] once the simulation has removed the unit, so nobody can select or attack it any more.
 #[derive(Component)]
@@ -230,16 +235,18 @@ fn in_radians(angle: Angle) -> f32 {
 }
 
 /// Direction of the target if the whole unit has to turn towards it.
-fn aim_of(unit: &Unit, units: &[Unit]) -> Option<f32> {
+fn aim_of(unit: &Unit, units: &[Unit], buildings: &[Building]) -> Option<f32> {
     if unit.turret.is_some() || unit.is_moving() {
         return None;
     }
-    let target = units
-        .iter()
-        .find(|other| Some(Target::Unit(other.id)) == unit.target)?;
-    Some(direction_of(
-        in_cells(target.position) - in_cells(unit.position),
-    ))
+    let place = match unit.target? {
+        Target::Unit(id) => units.iter().find(|other| other.id == id)?.position,
+        Target::Building(id) => {
+            let building = buildings.iter().find(|building| building.id == id)?;
+            building.closest_point(unit.position)
+        }
+    };
+    Some(direction_of(in_cells(place) - in_cells(unit.position)))
 }
 
 fn transform_of(pose: Pose) -> Transform {
@@ -282,6 +289,7 @@ fn spawn_units(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetSer
                 side: unit.side,
                 kind: unit.kind,
             },
+            TeamColour(unit.side),
             WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(model_path(unit.kind)))),
             transform_of(motion.now),
             motion,
@@ -292,15 +300,15 @@ fn spawn_units(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetSer
 /// The material in the model and whether it shows the red side.
 type MaterialKey = (AssetId<StandardMaterial>, bool);
 
-/// Outlined materials of the units. Equal parts share one, because Bevy draws them together only then.
+/// Outlined materials of the units and buildings. Equal parts share one, because Bevy draws them together only then.
 #[derive(SystemParam)]
-struct UnitMaterials<'w, 's> {
+struct ModelMaterials<'w, 's> {
     originals: Res<'w, Assets<StandardMaterial>>,
     outlined: ResMut<'w, Assets<OutlinedMaterial>>,
     shared: Local<'s, HashMap<MaterialKey, Handle<OutlinedMaterial>>>,
 }
 
-impl UnitMaterials<'_, '_> {
+impl ModelMaterials<'_, '_> {
     /// Returns `None` if the material of the model is not loaded.
     fn outlined(
         &mut self,
@@ -332,19 +340,19 @@ impl UnitMaterials<'_, '_> {
 fn dress_model(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
-    units: Query<&DisplayedUnit>,
+    teams: Query<&TeamColour>,
     children: Query<&Children>,
     surfaces: Query<(&GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
-    mut materials: UnitMaterials,
+    mut materials: ModelMaterials,
 ) {
-    let Ok(unit) = units.get(ready.entity) else {
+    let Ok(team) = teams.get(ready.entity) else {
         return;
     };
     for part in children.iter_descendants(ready.entity) {
         let Ok((name, original)) = surfaces.get(part) else {
             continue;
         };
-        let is_red = name.0 == TEAM_MATERIAL && unit.side == Side::Red;
+        let is_red = name.0 == TEAM_MATERIAL && team.0 == Side::Red;
         let Some(material) = materials.outlined(&original.0, is_red) else {
             continue;
         };
@@ -383,7 +391,7 @@ pub fn follow_simulation(
         if let Some(unit) = units.iter().find(|unit| unit.id == shown.id) {
             motion.step_to(
                 in_cells(unit.position),
-                aim_of(unit, units),
+                aim_of(unit, units, battle.buildings()),
                 unit.turret.map(in_radians),
             );
         } else {
@@ -424,7 +432,7 @@ mod tests {
     use sim::map::Map;
 
     use super::*;
-    use crate::battle::{BattlePlugin, rules_of_the_game};
+    use crate::battle::{BattlePlugin, advance_battle, rules_of_the_game};
 
     const TOLERANCE: f32 = 1e-4;
 
@@ -519,6 +527,30 @@ mod tests {
     }
 
     #[test]
+    fn unit_without_a_turret_aims_at_the_building_under_fire() {
+        let row = format!("{:?},", ".".repeat(12)).repeat(12);
+        let map = Map::from_ron(&format!(
+            "(
+                terrain: [{row}],
+                units: [(side: Blue, unit: Spitzmaus, cell: (4, 3))],
+                buildings: [(side: Red, building: Reaktor, cell: (3, 7))],
+            )"
+        ));
+        let (map, rules) = (map.unwrap(), rules_of_the_game());
+        let mut app = App::new();
+        app.add_plugins(BattlePlugin { map, rules });
+        let world = app.world_mut();
+        for _ in 0..5 {
+            world.run_system_once(advance_battle).unwrap();
+        }
+        let battle = world.resource::<Battle>();
+        let aim = aim_of(&battle.units()[0], battle.units(), battle.buildings());
+        // To the south
+        let aim = aim.expect("the building is in range");
+        assert!((aim + PI / 2.0).abs() < TOLERANCE, "{aim}");
+    }
+
+    #[test]
     fn turret_keeps_its_direction_while_the_hull_turns() {
         let mut motion = Motion::at_rest(Vec2::ZERO, 0.0);
         // The turret points to the south, and the unit drives to the west.
@@ -584,7 +616,7 @@ mod tests {
         let olive = originals.add(Color::srgb(0.4, 0.5, 0.3));
         let team = originals.add(Color::srgb(0.1, 0.3, 0.9));
 
-        let check = move |mut materials: UnitMaterials| {
+        let check = move |mut materials: ModelMaterials| {
             let first = materials.outlined(&olive, false).unwrap();
             assert_eq!(materials.outlined(&olive, false).unwrap(), first);
             let blue = materials.outlined(&team, false).unwrap();
