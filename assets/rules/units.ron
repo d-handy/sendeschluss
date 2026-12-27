@@ -37,6 +37,8 @@
         rifle: (infantry: 100, light: 40, heavy: 10, building: 20),
         machine_gun: (infantry: 100, light: 50, heavy: 15, building: 25),
         rocket: (infantry: 20, light: 100, heavy: 100, building: 75),
-        laser: (infantry: 35, light: 100, heavy: 100, building: 100),
+        laser: (infantry: 20, light: 100, heavy: 100, building: 100),
     ),
+    // Share of this damage that gets through to units in woods, which only soldiers can enter.
+    cover_percent: 50,
 )

@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use fixed::types::I32F32;
 
 use crate::angle::Angle;
-use crate::map::CELL_SIZE_METRES;
+use crate::map::{CELL_SIZE_METRES, Map, Terrain};
 use crate::simulation::{Order, Position, STEPS_PER_SECOND, Shot, Unit, UnitId, length};
 use crate::units::{UnitRules, Weapon};
 
@@ -83,7 +83,7 @@ fn chase(
 /// and returns the shots.
 ///
 /// All shots of a step hit at the same time. Otherwise, the order of the units would decide a duel.
-pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
+pub(crate) fn fight(map: &Map, units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
     let mut shots = Vec::new();
     let mut damage = vec![0; units.len()];
     for index in 0..units.len() {
@@ -91,7 +91,7 @@ pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
         let Some(weapon) = rules.values(unit.kind).weapon() else {
             continue;
         };
-        let target_index = choose_target(units, rules, index, weapon);
+        let target_index = choose_target(map, units, rules, index, weapon);
         let target = target_index.map(|index| &units[index]);
         let aim = target
             .map(|target| Angle::between(unit.position, target.position).unwrap_or(unit.course));
@@ -107,7 +107,7 @@ pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
                 && is_in_range(weapon, unit.position, target.position)
         });
         if let Some((target_index, target)) = hit {
-            damage[target_index] += rules.damage(weapon, rules.values(target.kind).armour());
+            damage[target_index] += damage_to(map, rules, weapon, target);
             shots.push(Shot {
                 shooter: unit.id,
                 target: target.id,
@@ -133,8 +133,16 @@ pub(crate) fn fight(units: &mut Vec<Unit>, rules: &UnitRules) -> Vec<Shot> {
     shots
 }
 
+/// Damage of one shot to this unit where it stands now.
+fn damage_to(map: &Map, rules: &UnitRules, weapon: &Weapon, target: &Unit) -> u32 {
+    let cell = target.position.cell();
+    let is_covered = map.terrain(cell.x.into(), cell.y.into()) == Some(Terrain::Wood);
+    rules.damage(weapon, rules.values(target.kind).armour(), is_covered)
+}
+
 /// Returns the index of the enemy at which the unit aims. It keeps its target as long as that is in range.
 fn choose_target(
+    map: &Map,
     units: &[Unit],
     rules: &UnitRules,
     index: usize,
@@ -151,11 +159,10 @@ fn choose_target(
         enemies_in_range(units, index, weapon).find(|(_, other)| Some(other.id) == unit.target);
     let best = || {
         enemies_in_range(units, index, weapon).min_by_key(|(_, other)| {
-            let values = rules.values(other.kind);
             let (from, to) = (unit.position, other.position);
             (
-                values.weapon().is_none(),
-                Reverse(rules.damage(weapon, values.armour())),
+                rules.values(other.kind).weapon().is_none(),
+                Reverse(damage_to(map, rules, weapon, other)),
                 length(to.x - from.x, to.y - from.y),
                 other.id.0,
             )
@@ -184,7 +191,7 @@ fn is_in_range(weapon: &Weapon, from: Position, to: Position) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::{Cell, Map};
+    use crate::map::Cell;
     use crate::simulation::{Command, Simulation};
     use crate::units::{Armour, Side, UnitKind, WeaponKind};
 
@@ -202,11 +209,18 @@ mod tests {
     }
 
     fn battle_with(rules: UnitRules, units: &[(Side, UnitKind, (u16, u16))]) -> Simulation {
+        battle_on(&["...................."; 10], rules, units)
+    }
+
+    fn battle_on(
+        rows: &[&str],
+        rules: UnitRules,
+        units: &[(Side, UnitKind, (u16, u16))],
+    ) -> Simulation {
         let units: String = units
             .iter()
             .map(|(side, kind, cell)| format!("(side: {side:?}, unit: {kind:?}, cell: {cell:?}),"))
             .collect();
-        let rows = ["...................."; 10];
         let map = Map::from_ron(&format!("(terrain: {rows:?}, units: [{units}])")).unwrap();
         Simulation::new(map, rules, 1)
     }
@@ -243,7 +257,7 @@ mod tests {
             (Wehrpflichtiger, 12, [6, 5, 40, 420, 600]),
             (Raketentrupp, 60, [5, 5, 3, 7, 10]),
             (Spitzmaus, 6, [6, 5, 32, 420, 600]),
-            (Vielfrass, 50, [3, 2, 2, 6, 8]),
+            (Vielfrass, 50, [4, 4, 2, 6, 8]),
         ] {
             for (target, shots) in targets.into_iter().zip(shots) {
                 // Equal units destroy each other at the same time, and the Hamster has no weapon anyway.
@@ -282,7 +296,7 @@ mod tests {
             (Vielfrass, &[Light, Heavy, Building][..], &[Infantry][..]),
         ] {
             let weapon = rules.values(kind).weapon().unwrap();
-            let damage = |armour: &Armour| rules.damage(weapon, *armour);
+            let damage = |armour: &Armour| rules.damage(weapon, *armour, false);
             let least = strong_against.iter().map(damage).min();
             let most = others.iter().map(damage).max();
             assert!(least > most, "{kind:?}: {least:?} and {most:?}");
@@ -295,6 +309,58 @@ mod tests {
             (Hamster, Heavy),
         ] {
             assert_eq!(rules.values(kind).armour(), armour, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_armed_vehicle_has_a_unit_that_beats_it() {
+        for (winner, count, loser) in [(Raketentrupp, 2, Vielfrass), (Vielfrass, 1, Spitzmaus)] {
+            let mut units = vec![(Side::Red, loser, (6, 3))];
+            units.extend((0..count).map(|i| (Side::Blue, winner, (2, 2 + 2 * i))));
+            let mut simulation = battle(&units);
+            let is_undecided = |simulation: &Simulation| {
+                let units = simulation.units();
+                units.iter().any(|unit| unit.side != units[0].side)
+            };
+            while is_undecided(&simulation) {
+                assert!(simulation.step() < 1000, "{winner:?}");
+                simulation.advance(&[]);
+            }
+            let survivor = simulation.units().first().map(|unit| unit.side);
+            assert_eq!(survivor, Some(Side::Blue), "{winner:?}");
+        }
+    }
+
+    #[test]
+    fn woods_halve_the_damage_to_the_soldiers_in_them() {
+        for (row, expected) in [
+            ("..........", [50, 50]),
+            (".....T....", [50, 55]),
+            ("..T.......", [55, 50]),
+        ] {
+            let units = [
+                (Side::Blue, Wehrpflichtiger, (2, 0)),
+                (Side::Red, Wehrpflichtiger, (5, 0)),
+            ];
+            let mut simulation = battle_on(&[row], rules(), &units);
+            simulation.advance(&[]);
+            let health: Vec<_> = simulation.units().iter().map(|unit| unit.health).collect();
+            assert_eq!(health, expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn units_prefer_soldiers_without_cover() {
+        for (row, expected) in [("..........", 1), ("...T......", 2)] {
+            let units = [
+                (Side::Blue, Wehrpflichtiger, (1, 0)),
+                (Side::Red, Wehrpflichtiger, (3, 0)),
+                (Side::Red, Wehrpflichtiger, (5, 0)),
+            ];
+            let mut simulation = battle_on(&[row], rules(), &units);
+            simulation.advance(&[]);
+            let target = simulation.units()[0].target;
+            assert_eq!(target, Some(UnitId(expected)), "{row}");
         }
     }
 

@@ -54,6 +54,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A test skirmish between two equal armies, started with the map name `testgefecht`. Map files can plan attacks for their
   units with the list `attacks` (#19).
 - Units that are sent on an attack move together drive as fast as the slowest of them (#19).
+- Soldiers in woods take half the damage. Units prefer targets without cover (#87).
 
 ### Changed
 
@@ -61,6 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The world is rendered at 960 × 540 instead of 640 × 360 pixels, with 32 instead of 16 pixels per map cell. Everything
   appears a third larger on a 1080p screen, and the view shows 30 instead of 40 cells across (#65).
 - Units take bends in a curve and turn evenly instead of in jerks (#73).
+- Lasers do less damage to infantry, so two Raketentrupps beat a Vielfrass (#87).
 
 ### Fixed
 
