@@ -127,6 +127,8 @@ pub struct UnitRules {
     spitzmaus: UnitValues,
     vielfrass: UnitValues,
     damage_percent: DamageTable,
+    /// Share of the damage that gets through to units in woods.
+    cover_percent: u16,
 }
 
 impl UnitRules {
@@ -150,8 +152,8 @@ impl UnitRules {
         }
     }
 
-    /// Damage of one shot against this armour. Fractions are lost.
-    pub fn damage(&self, weapon: &Weapon, armour: Armour) -> u32 {
+    /// Damage of one shot against this armour, in the open or in the cover of woods. Fractions are lost.
+    pub fn damage(&self, weapon: &Weapon, armour: Armour, is_covered: bool) -> u32 {
         let percent = match weapon.kind {
             WeaponKind::Rifle => &self.damage_percent.rifle,
             WeaponKind::MachineGun => &self.damage_percent.machine_gun,
@@ -164,7 +166,12 @@ impl UnitRules {
             Armour::Heavy => percent.heavy,
             Armour::Building => percent.building,
         };
-        u32::from(weapon.damage.get()) * u32::from(percent) / 100
+        let damage = u32::from(weapon.damage.get()) * u32::from(percent) / 100;
+        if is_covered {
+            damage * u32::from(self.cover_percent) / 100
+        } else {
+            damage
+        }
     }
 }
 
@@ -187,6 +194,7 @@ pub(crate) fn rules_text(speeds: [u16; 5]) -> String {
         rocket: (infantry: 9, light: 10, heavy: 11, building: 12),
         laser: (infantry: 13, light: 14, heavy: 15, building: 116),
     ),
+    cover_percent: 40,
 )"
     )
 }
@@ -217,7 +225,7 @@ mod tests {
         use Armour::{Building, Heavy, Infantry, Light};
 
         let rules = UnitRules::from_ron(&rules_text([1; 5])).unwrap();
-        let damage = |kind, damage| {
+        let damage_with = |kind, damage, is_covered| {
             let weapon = Weapon {
                 kind,
                 damage: NonZeroU16::new(damage).unwrap(),
@@ -225,8 +233,10 @@ mod tests {
                 range_metres: NonZeroU16::MIN,
                 turret_degrees_per_second: None,
             };
-            [Infantry, Light, Heavy, Building].map(|armour| rules.damage(&weapon, armour))
+            [Infantry, Light, Heavy, Building]
+                .map(|armour| rules.damage(&weapon, armour, is_covered))
         };
+        let damage = |kind, damage| damage_with(kind, damage, false);
 
         assert_eq!(damage(WeaponKind::Rifle, 100), [1, 2, 3, 4]);
         assert_eq!(damage(WeaponKind::MachineGun, 100), [5, 6, 7, 8]);
@@ -234,6 +244,8 @@ mod tests {
         assert_eq!(damage(WeaponKind::Laser, 100), [13, 14, 15, 116]);
         // 1.95, 2.1, 2.25 and 17.4 are rounded down.
         assert_eq!(damage(WeaponKind::Laser, 15), [1, 2, 2, 17]);
+        // 40 % of the values above: 5.2, 5.6, 6 and 46.4
+        assert_eq!(damage_with(WeaponKind::Laser, 100, true), [5, 5, 6, 46]);
     }
 
     #[test]

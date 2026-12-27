@@ -72,6 +72,8 @@ The argument is the name of a file in `assets/maps` without `.ron`.
 | S | Stop the selected units |
 | F10 | Return from the battle to the menu |
 
+Soldiers in woods take half the damage, and vehicles cannot follow them there.
+
 ## Documentation
 
 | Document | Content |

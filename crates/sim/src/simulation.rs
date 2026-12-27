@@ -414,7 +414,7 @@ impl Simulation {
                 self.state.path_requests.push_back(unit.id);
             }
         }
-        self.shots = fight(&mut self.state.units, &self.rules);
+        self.shots = fight(&self.map, &mut self.state.units, &self.rules);
         self.state.step += 1;
     }
 
