@@ -28,13 +28,17 @@ pub struct CameraPlugin {
     pub map_size: Vec2,
     /// Map cell in the centre of the view when the battle begins.
     pub battle_start: Option<Vec2>,
+    /// Whether the player can move the view.
+    pub is_movable: bool,
 }
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CameraLimits::new(self.map_size))
-            .add_systems(Update, move_camera.run_if(in_state(Screen::Battle)))
             .add_systems(Update, confine_cursor);
+        if self.is_movable {
+            app.add_systems(Update, move_camera.run_if(in_state(Screen::Battle)));
+        }
         if let Some(cell) = self.battle_start {
             let look_at_start =
                 move |limits: Res<CameraLimits>,

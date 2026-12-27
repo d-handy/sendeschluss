@@ -59,6 +59,13 @@ cargo run -p game -- testgefecht
 
 The argument is the name of a file in `assets/maps` without `.ron`.
 
+With `--measure`, the game skips the menu, runs without VSync, prints a table with the frame rate after 90 seconds and
+exits. The map `leistungstest` has 200 units:
+
+```bash
+cargo run --release -p game -- leistungstest --measure
+```
+
 ## Controls
 
 | Input | Effect |
@@ -81,6 +88,7 @@ Soldiers in woods take half the damage, and vehicles cannot follow them there.
 | [Game concept](docs/concept.md) | Setting, characters, version 1 and technology |
 | [Interface design](docs/design/interface.md) | Colours, type, layout and previews of every screen |
 | [Asset list](docs/design/asset-list.md) | Source and licence of every asset |
+| [Performance](docs/performance.md) | Frame rate with 200 units and the slowest parts |
 | [Changelog](CHANGELOG.md) | What has changed |
 
 ## Development

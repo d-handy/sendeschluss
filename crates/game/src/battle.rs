@@ -1,5 +1,7 @@
 //! Runs the simulation of the current match.
 
+use std::time::{Duration, Instant};
+
 use bevy::prelude::*;
 use sim::map::{Cell, Map};
 use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Unit, UnitId};
@@ -30,6 +32,7 @@ pub struct Battle {
     simulation: Simulation,
     /// Orders since the last step, from the player and from the map.
     orders: Vec<Command>,
+    step_duration: Duration,
 }
 
 impl Battle {
@@ -37,6 +40,7 @@ impl Battle {
         Self {
             simulation: Simulation::new(map, rules, SEED),
             orders: Vec::new(),
+            step_duration: Duration::ZERO,
         }
     }
 
@@ -47,6 +51,11 @@ impl Battle {
     /// Shots of the last step.
     pub fn shots(&self) -> &[Shot] {
         self.simulation.shots()
+    }
+
+    /// Time that the computer needed for the last step.
+    pub fn step_duration(&self) -> Duration {
+        self.step_duration
     }
 
     /// The cell at this point of the map, in cells, or `None` beyond the edge of the map.
@@ -100,9 +109,11 @@ impl Battle {
     }
 
     fn advance(&mut self) {
+        let start = Instant::now();
         self.orders.extend(self.simulation.planned_attacks());
         self.simulation.advance(&self.orders);
         self.orders.clear();
+        self.step_duration = start.elapsed();
     }
 }
 
@@ -112,8 +123,6 @@ pub fn advance_battle(mut battle: ResMut<Battle>) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use bevy::state::app::StatesPlugin;
     use bevy::time::TimeUpdateStrategy;
 

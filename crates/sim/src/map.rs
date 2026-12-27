@@ -519,6 +519,7 @@ mod tests {
     const TRAINING_GROUND: &str = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
 
     const TEST_SKIRMISH: &str = include_str!("../../../assets/maps/testgefecht.ron");
+    const PERFORMANCE_TEST: &str = include_str!("../../../assets/maps/leistungstest.ron");
 
     fn error_message(text: &str) -> String {
         Map::from_ron(text).unwrap_err().to_string()
@@ -802,6 +803,18 @@ mod tests {
     }
 
     #[test]
+    fn performance_test_sends_100_red_units_against_100_blue_ones() {
+        let map = Map::from_ron(PERFORMANCE_TEST).unwrap();
+        let army = |side: Side| map.start_units().iter().filter(move |u| u.side == side);
+        assert_eq!(army(Side::Blue).count(), 100);
+        assert_eq!(army(Side::Red).count(), 100);
+        assert_eq!(map.attacks().len(), 1);
+        for red in army(Side::Red) {
+            assert!(map.attacks()[0].units.contains(&red.cell), "{red:?}");
+        }
+    }
+
+    #[test]
     fn rejects_roads_without_a_course_on_the_map() {
         let map_text = |points| {
             format!(
@@ -845,6 +858,7 @@ mod tests {
             ("manoever", MANOEVER),
             ("truppenuebungsplatz", TRAINING_GROUND),
             ("testgefecht", TEST_SKIRMISH),
+            ("leistungstest", PERFORMANCE_TEST),
         ] {
             let map = Map::from_ron(text).unwrap();
             for kind in [UnitKind::Wehrpflichtiger, UnitKind::Vielfrass] {
