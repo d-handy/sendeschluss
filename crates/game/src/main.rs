@@ -11,6 +11,7 @@ mod health_bars;
 mod lighting;
 mod main_menu;
 mod measurement;
+mod music;
 mod orders;
 mod outline;
 mod overlay;
@@ -20,6 +21,7 @@ mod selection;
 mod sounds;
 mod terrain;
 mod units;
+mod volume;
 
 use std::env;
 use std::fmt::Display;
@@ -47,6 +49,7 @@ use crate::health_bars::HealthBarsPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
 use crate::measurement::MeasurementPlugin;
+use crate::music::MusicPlugin;
 use crate::orders::OrdersPlugin;
 use crate::outline::OutlinePlugin;
 use crate::overlay::OverlayPlugin;
@@ -55,6 +58,7 @@ use crate::selection::SelectionPlugin;
 use crate::sounds::SoundsPlugin;
 use crate::terrain::TerrainPlugin;
 use crate::units::UnitsPlugin;
+use crate::volume::VolumePlugin;
 
 /// Name of the map file that is loaded if the command line names none.
 const DEFAULT_MAP: &str = "manoever";
@@ -135,7 +139,9 @@ fn main() -> AppExit {
         AnnouncerPlugin,
         AccountPlugin,
         MainMenuPlugin,
+        VolumePlugin,
         SoundsPlugin,
+        MusicPlugin,
     ));
     if options.is_measuring {
         app.add_plugins(MeasurementPlugin {

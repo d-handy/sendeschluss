@@ -1,13 +1,12 @@
-//! Plays the sounds of the battle and the interface at a volume that the player sets with + and -.
+//! Plays the sounds of the battle and the interface.
 
 use bevy::audio::Volume;
-use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use crate::camera::{WorldCamera, pixels_per_cell};
-use crate::main_menu::{CHROME, GLASS, PHOSPHOR, text};
 use crate::pixel_view::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::volume::Volumes;
 
 /// More sounds from the map at once would only be noise.
 const MAX_PLAYING: usize = 24;
@@ -16,16 +15,11 @@ const MAX_PLAYING_OF_ONE_KIND: usize = 6;
 /// Sounds from the map play up to this share faster or slower, so that steady fire does not sound mechanical.
 const SPEED_VARIATION: f32 = 0.05;
 
-const VOLUME_STEP_PERCENT: u8 = 10;
-const DISPLAY_SECONDS: f32 = 1.5;
-
 pub struct SoundsPlugin;
 
 impl Plugin for SoundsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<EffectVolume>()
-            .add_systems(Startup, load_sounds)
-            .add_systems(Update, (adjust_volume, hide_volume))
+        app.add_systems(Startup, load_sounds)
             .add_observer(play)
             .add_observer(click_on_activation);
     }
@@ -114,16 +108,6 @@ impl PlaySound {
     }
 }
 
-/// In percent. It does not change the music.
-#[derive(Resource)]
-struct EffectVolume(u8);
-
-impl Default for EffectVolume {
-    fn default() -> Self {
-        Self(70)
-    }
-}
-
 #[derive(Resource, Default)]
 struct SoundFiles([Handle<AudioSource>; Sound::ALL.len()]);
 
@@ -139,13 +123,13 @@ fn play(
     request: On<PlaySound>,
     mut commands: Commands,
     files: Res<SoundFiles>,
-    volume: Res<EffectVolume>,
+    volumes: Res<Volumes>,
     camera: Single<&WorldCamera>,
     playing: Query<&Playing>,
     mut count: Local<u32>,
 ) {
     let PlaySound { sound, place } = *request;
-    let mut loudness = sound.loudness() * f32::from(volume.0) / 100.0;
+    let mut loudness = sound.loudness() * f32::from(volumes.effects) / 100.0;
     let mut speed = sound.speed();
     if let Some(place) = place {
         loudness *= audible_share(&camera, place);
@@ -185,87 +169,6 @@ fn click_on_activation(_: On<Activate>, mut commands: Commands) {
     commands.trigger(PlaySound::click());
 }
 
-/// Shows the volume for a moment after a change.
-#[derive(Component)]
-struct VolumeDisplay(Timer);
-
-fn adjust_volume(
-    mut commands: Commands,
-    mut inputs: MessageReader<KeyboardInput>,
-    assets: Res<AssetServer>,
-    mut volume: ResMut<EffectVolume>,
-    displays: Query<Entity, With<VolumeDisplay>>,
-) {
-    let old = volume.0;
-    let mut has_input = false;
-    for input in inputs.read().filter(|input| input.state.is_pressed()) {
-        // The typed text and not the place of the key, which differs between keyboard layouts.
-        volume.0 = match input.text.as_deref() {
-            Some("+") => (volume.0 + VOLUME_STEP_PERCENT).min(100),
-            Some("-") => volume.0.saturating_sub(VOLUME_STEP_PERCENT),
-            _ => continue,
-        };
-        has_input = true;
-    }
-    if !has_input {
-        return;
-    }
-
-    for display in &displays {
-        commands.entity(display).despawn();
-    }
-    show_volume(&mut commands, &assets, volume.0);
-    if volume.0 != old {
-        // Lets the player hear the new volume.
-        commands.trigger(PlaySound::click());
-    }
-}
-
-fn show_volume(commands: &mut Commands, assets: &AssetServer, percent: u8) {
-    let monitor = assets.load("fonts/VT323-Regular.ttf");
-    commands.spawn((
-        VolumeDisplay(Timer::from_seconds(DISPLAY_SECONDS, TimerMode::Once)),
-        GlobalZIndex(2),
-        // Lets clicks through to the buttons and the map.
-        Pickable::IGNORE,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(12),
-            left: px(0),
-            right: px(0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        },
-        children![(
-            Pickable::IGNORE,
-            Node {
-                padding: UiRect::axes(px(14), px(8)),
-                border: UiRect::all(px(2)),
-                border_radius: BorderRadius::all(px(5)),
-                ..default()
-            },
-            BackgroundColor(GLASS),
-            BorderColor::all(CHROME),
-            children![(
-                Pickable::IGNORE,
-                text(&format!("TON {percent} %"), &monitor, 32.0, PHOSPHOR),
-            )],
-        )],
-    ));
-}
-
-fn hide_volume(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut displays: Query<(Entity, &mut VolumeDisplay)>,
-) {
-    for (entity, mut display) in &mut displays {
-        if display.0.tick(time.delta()).is_finished() {
-            commands.entity(entity).despawn();
-        }
-    }
-}
-
 /// Collects the sounds that the systems of a test request.
 #[cfg(test)]
 pub mod recording {
@@ -293,6 +196,7 @@ mod tests {
     use std::path::Path;
 
     use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input_focus::FocusedInput;
     use bevy::ui::InteractionDisabled;
     use bevy::ui_widgets::{Button, ButtonPlugin};
@@ -305,8 +209,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<AudioSource>()
-            .init_asset::<Font>()
-            .add_message::<KeyboardInput>()
+            .init_resource::<Volumes>()
             .add_plugins(SoundsPlugin);
         app.world_mut().spawn(WorldCamera::at_start());
         app.update();
@@ -328,17 +231,6 @@ mod tests {
     fn view_centre() -> Vec3 {
         let centre = WorldCamera::at_start().centre_pixel().as_vec2() / pixels_per_cell();
         Vec3::new(centre.x, 0.0, centre.y)
-    }
-
-    fn key(key_code: KeyCode, text: &str) -> KeyboardInput {
-        KeyboardInput {
-            key_code,
-            logical_key: bevy::input::keyboard::Key::Character(text.into()),
-            state: ButtonState::Pressed,
-            text: Some(text.into()),
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        }
     }
 
     #[test]
@@ -397,35 +289,9 @@ mod tests {
     }
 
     #[test]
-    fn plus_and_minus_change_the_volume_within_its_limits() {
-        let mut app = app();
-        // On a German keyboard, + is at the place of the right bracket.
-        let louder = key(KeyCode::BracketRight, "+");
-        let quieter = key(KeyCode::Minus, "-");
-        for (input, times, expected) in [
-            (&louder, 1, 80),
-            (&louder, 5, 100),
-            (&quieter, 1, 90),
-            (&quieter, 12, 0),
-            (&louder, 1, 10),
-        ] {
-            for _ in 0..times {
-                app.world_mut().write_message(input.clone());
-                app.update();
-            }
-            assert_eq!(app.world().resource::<EffectVolume>().0, expected);
-
-            let world = app.world_mut();
-            let mut texts = world.query::<&Text>();
-            let shown: Vec<_> = texts.iter(world).map(|text| text.0.clone()).collect();
-            assert_eq!(shown, [format!("TON {expected} %")]);
-        }
-    }
-
-    #[test]
     fn nothing_plays_at_volume_zero() {
         let mut app = app();
-        app.insert_resource(EffectVolume(0));
+        app.world_mut().resource_mut::<Volumes>().effects = 0;
         request(&mut app, PlaySound::click());
         assert_eq!(playing(&mut app, Sound::Click), 0);
     }
@@ -441,7 +307,14 @@ mod tests {
         let enabled = world.spawn(Button).id();
         let disabled = world.spawn((Button, InteractionDisabled)).id();
         for (button, sounds) in [(enabled, vec![Sound::Click]), (disabled, vec![])] {
-            let enter = key(KeyCode::Enter, "\r");
+            let enter = KeyboardInput {
+                key_code: KeyCode::Enter,
+                logical_key: Key::Enter,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            };
             world.trigger(FocusedInput::new(button, enter, window));
             world.flush();
             assert_eq!(take_sounds(world), sounds);

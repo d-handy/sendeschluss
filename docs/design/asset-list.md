@@ -79,6 +79,8 @@ The placeholders have the same licence as the code.
 | File | Title | Source | Licence |
 |---|---|---|---|
 | `assets/music/alte_kameraden.ogg` | "Alte Kameraden" by Carl Teike (1864–1922), played by the Anker-Orchester, Berlin, between 1905 and 1910. Shortened at both ends, made louder and converted to mono. | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Anker-5387-10815.ogg), from the [Public Domain Project](https://pool.publicdomainproject.org/index.php/Anker-5387-10815) | Public domain |
+| `assets/music/sassy_sultan.ogg` | "Sassy Sultan" by iamoneabe. Converted from WAV to Ogg Vorbis. | [OpenGameArt](https://opengameart.org/content/sassy-sultan) | `CC0-1.0` |
+| `assets/music/technomania101.ogg` | "Technomania101 - 2000's europop electronic dance music" by Fupi, unchanged | [OpenGameArt](https://opengameart.org/content/technomania101-2000s-europop-electronic-dance-music) | `CC0-1.0` |
 
 ## Sounds
 

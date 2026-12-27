@@ -79,6 +79,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The credits of the player are on screen during the battle (#24).
 - Shots, explosions, destroyed units, orders and menu buttons have placeholder sounds, computed by a Python script.
   Sounds outside the view are quieter. + and - change their volume (#39).
+- Two electronic tracks play in turn during the battle: "Technomania101" by Fupi and "Sassy Sultan" by iamoneabe. Ctrl
+  with + and - changes the volume of the music, and the music fades out when the player enters or leaves the battle
+  (#63).
 
 ### Changed
 
