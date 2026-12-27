@@ -1,10 +1,10 @@
 //! Terrain maps and their RON format.
 //!
 //! A map file holds one string per row and one character per cell: `.` is ground, `#` is rock, `~` is water, `=` is a
-//! bridge over water and `T` is wood, which only soldiers can enter. The optional list `props` places obstacles on the
-//! ground, and the optional list `buildings` places buildings there. The optional list `units` places the units that a
-//! match starts with. The optional list `attacks` sends some of them on attack moves later in the match. The optional
-//! list `roads` describes roads, which are only for show.
+//! bridge over water, `T` is wood, which only soldiers can enter, and `*` is a field of Flimmer. The optional list
+//! `props` places obstacles on the ground, and the optional list `buildings` places buildings there. The optional list
+//! `units` places the units that a match starts with. The optional list `attacks` sends some of them on attack moves
+//! later in the match. The optional list `roads` describes roads, which are only for show.
 
 use std::error::Error;
 use std::fmt;
@@ -29,6 +29,8 @@ pub enum Terrain {
     Bridge,
     /// Only soldiers can enter it.
     Wood,
+    /// All units can enter it, but nothing can be built on it.
+    Flimmer,
 }
 
 impl Terrain {
@@ -39,12 +41,16 @@ impl Terrain {
             '~' => Some(Self::Water),
             '=' => Some(Self::Bridge),
             'T' => Some(Self::Wood),
+            '*' => Some(Self::Flimmer),
             _ => None,
         }
     }
 
     fn is_passable(self) -> bool {
-        matches!(self, Self::Ground | Self::Bridge | Self::Wood)
+        matches!(
+            self,
+            Self::Ground | Self::Bridge | Self::Wood | Self::Flimmer
+        )
     }
 }
 
@@ -710,6 +716,23 @@ mod tests {
         assert!(!map.is_open_to(UnitKind::Hamster, wood));
         assert!(!map.is_open_to(UnitKind::Hamster, beside));
         assert!(map.is_open_to(UnitKind::Hamster, Cell { x: 1, y: 2 }));
+    }
+
+    #[test]
+    fn all_units_enter_flimmer_but_nothing_is_built_on_it() {
+        let rows = r#"terrain: ["***", "***", "***"]"#;
+        let map = Map::from_ron(&format!("({rows})")).unwrap();
+        let cell = Cell { x: 1, y: 1 };
+
+        assert_eq!(map.terrain(1, 1), Some(Terrain::Flimmer));
+        assert!(map.is_open_to(UnitKind::Wehrpflichtiger, cell));
+        assert!(map.is_open_to(UnitKind::Hamster, cell));
+        assert_eq!(
+            error_message(&format!(
+                "({rows}, buildings: [(side: Blue, building: Reaktor, cell: (0, 0))])"
+            )),
+            "the Reaktor at (0, 0) needs free ground"
+        );
     }
 
     #[test]
