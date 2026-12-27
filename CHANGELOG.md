@@ -77,6 +77,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `game` shows Flimmer fields as glowing crystals. They shrink while Hamsters harvest them and grow back. The cheeks of a
   Hamster glow while it has Flimmer on board (#24).
 - The credits of the player are on screen during the battle (#24).
+- Shots, explosions, destroyed units, orders and menu buttons have placeholder sounds, computed by a Python script.
+  Sounds outside the view are quieter. + and - change their volume (#39).
 
 ### Changed
 

@@ -11,6 +11,7 @@ use sim::units::{UnitKind, WeaponKind};
 use crate::battle::Battle;
 use crate::buildings::DisplayedBuilding;
 use crate::main_menu::Screen;
+use crate::sounds::{PlaySound, Sound};
 use crate::units::{Destroyed, DisplayedUnit, Motion, follow_simulation, place_units};
 
 /// Shots wait for the units, which appear a little behind the simulation. Otherwise a laser would fire before its
@@ -277,10 +278,12 @@ fn show_shot(
     };
     match weapon {
         WeaponKind::Rifle => {
+            commands.trigger(PlaySound::at(Sound::Rifle, from));
             commands.spawn((Particle::flash(from, 0.14, 0.0), assets.body(Paint::Flash)));
             commands.spawn((bullet(0.0, 0.7), assets.body(Paint::PaleTracer)));
         }
         WeaponKind::MachineGun => {
+            commands.trigger(PlaySound::at(Sound::MachineGun, from));
             for delay in [0.0, TRACER_INTERVAL] {
                 commands.spawn((
                     Particle::flash(from, 0.20, delay),
@@ -290,6 +293,7 @@ fn show_shot(
             }
         }
         WeaponKind::Rocket => {
+            commands.trigger(PlaySound::at(Sound::Rocket, from));
             commands.spawn((Particle::flash(from, 0.30, 0.0), assets.body(Paint::Flash)));
             commands.spawn((
                 Projectile {
@@ -302,6 +306,7 @@ fn show_shot(
             ));
         }
         WeaponKind::Laser => {
+            commands.trigger(PlaySound::at(Sound::Laser, from));
             commands.spawn((
                 Beam {
                     shooter,
@@ -391,6 +396,7 @@ fn show_impact(commands: &mut Commands, assets: &EffectAssets, place: Vec3, is_r
         commands.spawn((Particle::flash(place, 0.12, 0.0), assets.body(Paint::Flash)));
         return;
     }
+    commands.trigger(PlaySound::at(Sound::RocketImpact, place));
     for burst in [
         Burst {
             paint: Paint::AmberTracer,
@@ -417,6 +423,7 @@ fn show_impact(commands: &mut Commands, assets: &EffectAssets, place: Vec3, is_r
 
 /// Explosion of a vehicle or of a part of a building.
 pub fn show_explosion(commands: &mut Commands, assets: &EffectAssets, place: Vec3) {
+    commands.trigger(PlaySound::at(Sound::Explosion, place));
     commands.spawn((
         Particle::flash(place, 0.9, 0.0),
         assets.body(Paint::Fireball),
@@ -536,6 +543,7 @@ mod tests {
     use sim::simulation::UnitId;
 
     use super::*;
+    use crate::sounds::recording::{record_sounds, take_sounds};
 
     #[test]
     fn shots_wait_for_the_displayed_units() {
@@ -564,12 +572,17 @@ mod tests {
     }
 
     #[test]
-    fn every_weapon_shows_its_effect_and_leaves_nothing_behind() {
-        for (weapon, projectiles, beams) in [
-            (WeaponKind::Rifle, 1, 0),
-            (WeaponKind::MachineGun, 2, 0),
-            (WeaponKind::Rocket, 1, 0),
-            (WeaponKind::Laser, 0, 1),
+    fn every_weapon_shows_its_effect_with_its_sound_and_leaves_nothing_behind() {
+        for (weapon, projectiles, beams, sounds) in [
+            (WeaponKind::Rifle, 1, 0, vec![Sound::Rifle]),
+            (WeaponKind::MachineGun, 2, 0, vec![Sound::MachineGun]),
+            (
+                WeaponKind::Rocket,
+                1,
+                0,
+                vec![Sound::Rocket, Sound::RocketImpact],
+            ),
+            (WeaponKind::Laser, 0, 1, vec![Sound::Laser]),
         ] {
             let assets = EffectAssets::default();
             let mut app = App::new();
@@ -580,6 +593,7 @@ mod tests {
                     Update,
                     (move_projectiles, move_beams, move_particles).chain(),
                 );
+            record_sounds(&mut app);
             let world = app.world_mut();
             let [shooter, target] = [2.0, 7.0].map(|x| {
                 let motion = Motion::at_rest(Vec2::new(x, 3.0), 0.0);
@@ -609,6 +623,7 @@ mod tests {
             }
             let left = world.query::<&Mesh3d>().iter(world).count();
             assert_eq!(left, 0, "{weapon:?}");
+            assert_eq!(take_sounds(world), sounds);
         }
     }
 }

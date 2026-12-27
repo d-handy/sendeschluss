@@ -17,6 +17,7 @@ mod overlay;
 mod palette;
 mod pixel_view;
 mod selection;
+mod sounds;
 mod terrain;
 mod units;
 
@@ -51,6 +52,7 @@ use crate::outline::OutlinePlugin;
 use crate::overlay::OverlayPlugin;
 use crate::pixel_view::PixelViewPlugin;
 use crate::selection::SelectionPlugin;
+use crate::sounds::SoundsPlugin;
 use crate::terrain::TerrainPlugin;
 use crate::units::UnitsPlugin;
 
@@ -133,6 +135,7 @@ fn main() -> AppExit {
         AnnouncerPlugin,
         AccountPlugin,
         MainMenuPlugin,
+        SoundsPlugin,
     ));
     if options.is_measuring {
         app.add_plugins(MeasurementPlugin {

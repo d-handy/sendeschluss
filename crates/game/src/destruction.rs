@@ -10,6 +10,7 @@ use crate::buildings::{Collapsing, DisplayedBuilding};
 use crate::effects::{EffectAssets, SHOT_DELAY_STEPS, show_explosion};
 use crate::main_menu::Screen;
 use crate::outline::OutlinedMaterial;
+use crate::sounds::{PlaySound, Sound};
 use crate::units::{Destroyed, Motion, follow_simulation};
 
 /// A destroyed unit stays until the last shot has reached it. Rockets and lasers take four steps.
@@ -96,6 +97,7 @@ fn destroy_units(
             continue;
         }
 
+        commands.trigger(PlaySound::at(Sound::Static, motion.foot(1.0)));
         let material = materials.add(TelevisionStatic {
             origin: motion.foot(1.0),
             progress: 0.0,
@@ -145,6 +147,9 @@ fn collapse(
             && collapsing.explosions as f32 * EXPLOSION_INTERVAL <= age
         {
             let place = explosion_place(building.footprint(), collapsing.explosions);
+            if collapsing.explosions == 0 {
+                commands.trigger(PlaySound::at(Sound::Collapse, place));
+            }
             show_explosion(&mut commands, &effects, place);
             collapsing.explosions += 1;
         }
@@ -175,6 +180,7 @@ mod tests {
 
     use super::*;
     use crate::buildings::building_at;
+    use crate::sounds::recording::{record_sounds, take_sounds};
     use crate::units::DisplayedUnit;
 
     /// An app with a destroyed unit, and its entity.
@@ -185,6 +191,7 @@ mod tests {
             .init_resource::<Assets<TelevisionStatic>>()
             .add_systems(FixedUpdate, destroy_units)
             .add_systems(Update, dissolve);
+        record_sounds(&mut app);
         let unit = DisplayedUnit {
             id: UnitId(0),
             side: Side::Red,
@@ -216,6 +223,7 @@ mod tests {
             let (mut app, entity) = app_with_destroyed(kind);
             assert!(app.world().get_entity(entity).is_err(), "{kind:?}");
             assert!(effects_in(&mut app) > 0, "{kind:?}");
+            assert_eq!(take_sounds(app.world_mut()), [Sound::Explosion]);
         }
     }
 
@@ -224,6 +232,7 @@ mod tests {
         for kind in [UnitKind::Wehrpflichtiger, UnitKind::Raketentrupp] {
             let (mut app, entity) = app_with_destroyed(kind);
             assert_eq!(effects_in(&mut app), 0, "{kind:?}");
+            assert_eq!(take_sounds(app.world_mut()), [Sound::Static]);
 
             let mut wait = |seconds| {
                 let world = app.world_mut();
@@ -243,6 +252,7 @@ mod tests {
         app.init_resource::<Time>()
             .init_resource::<EffectAssets>()
             .add_systems(Update, collapse);
+        record_sounds(&mut app);
         let building = building_at(0, Side::Red, BuildingKind::Kaserne, (3, 4));
         let entity = app
             .world_mut()
@@ -267,6 +277,10 @@ mod tests {
 
         assert_eq!(height_after(&mut app, 0.6 * COLLAPSE_SECONDS), None);
         assert!(effects_in(&mut app) > explosions);
+        let sounds = take_sounds(app.world_mut());
+        let count = |wanted| sounds.iter().filter(|sound| **sound == wanted).count();
+        assert_eq!(count(Sound::Collapse), 1);
+        assert_eq!(count(Sound::Explosion), EXPLOSIONS as usize);
     }
 
     #[test]
