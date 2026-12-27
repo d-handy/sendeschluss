@@ -60,7 +60,8 @@ pub(crate) fn follow_orders(
                     unit.order = None;
                 }
             }
-            None => {}
+            // `harvest` takes care of these.
+            Some(Order::AwaitRefinery | Order::Harvest | Order::Unload) | None => {}
         }
     }
 }

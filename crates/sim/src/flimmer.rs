@@ -14,6 +14,9 @@ use crate::map::Cell;
 pub struct FlimmerRules {
     amount_per_cell: NonZeroU16,
     growth_steps: NonZeroU16,
+    hamster_capacity: NonZeroU16,
+    harvest_per_step: NonZeroU16,
+    unload_per_step: NonZeroU16,
 }
 
 impl FlimmerRules {
@@ -35,6 +38,21 @@ impl FlimmerRules {
     /// Steps in which a cell gains one unit.
     pub fn growth_steps(&self) -> u32 {
         self.growth_steps.get().into()
+    }
+
+    /// Largest load of a Hamster.
+    pub fn hamster_capacity(&self) -> u32 {
+        self.hamster_capacity.get().into()
+    }
+
+    /// Amount that a Hamster harvests in one step.
+    pub fn harvest_per_step(&self) -> u32 {
+        self.harvest_per_step.get().into()
+    }
+
+    /// Amount that a Hamster unloads in one step.
+    pub fn unload_per_step(&self) -> u32 {
+        self.unload_per_step.get().into()
     }
 }
 
@@ -70,22 +88,27 @@ mod tests {
 
     const CELL: Cell = Cell { x: 0, y: 0 };
 
+    const RULES: &str = "(
+        amount_per_cell: 10,
+        growth_steps: 4,
+        hamster_capacity: 20,
+        harvest_per_step: 2,
+        unload_per_step: 5,
+    )";
+
     fn rules() -> FlimmerRules {
-        FlimmerRules::from_ron("(amount_per_cell: 10, growth_steps: 4)").unwrap()
+        FlimmerRules::from_ron(RULES).unwrap()
     }
 
     #[test]
     fn rejects_missing_values_unknown_values_and_zeros() {
-        for (text, expected) in [
-            ("(amount_per_cell: 10)", "growth_steps"),
-            ("(amount_per_cell: 0, growth_steps: 4)", "zero"),
-            ("(amount_per_cell: 10, growth_steps: 0)", "zero"),
-            (
-                "(amount_per_cell: 10, growth_steps: 4, colour: 1)",
-                "colour",
-            ),
+        let growth = "growth_steps: 4,";
+        for (replacement, expected) in [
+            ("", "growth_steps"),
+            ("growth_steps: 0,", "zero"),
+            ("growth_steps: 4, colour: 1,", "colour"),
         ] {
-            let error = FlimmerRules::from_ron(text).unwrap_err();
+            let error = FlimmerRules::from_ron(&RULES.replace(growth, replacement)).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
     }

@@ -3,16 +3,17 @@
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use sim::buildings::BuildingKind;
 #[cfg(test)]
 use sim::buildings::BuildingRules;
 #[cfg(test)]
 use sim::flimmer::FlimmerRules;
-use sim::map::{Cell, Map};
+use sim::map::{Cell, Map, Terrain};
 use sim::rules::Rules;
 use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Target, Unit, UnitId};
-use sim::units::Side;
 #[cfg(test)]
 use sim::units::UnitRules;
+use sim::units::{Side, UnitKind};
 
 use crate::main_menu::Screen;
 
@@ -76,9 +77,32 @@ impl Battle {
         terrain.map(|_| cell)
     }
 
-    /// Sends the units to this cell and the cells around it.
+    /// Sends the units to this cell and the cells around it. Hamsters harvest if it belongs to a field, and unload if
+    /// it belongs to a refinery of the player.
     pub fn order_move(&mut self, units: &[UnitId], to: Cell) {
-        self.orders.extend(self.simulation.group_move(units, to));
+        let refinery = self.simulation.buildings().iter().find(|building| {
+            building.side == PLAYER
+                && building.kind == BuildingKind::Raffinerie
+                && building.cells().any(|cell| cell == to)
+        });
+        let refinery = refinery.map(|building| building.id);
+        let terrain = self.simulation.map().terrain(to.x.into(), to.y.into());
+        let is_work = refinery.is_some() || terrain == Some(Terrain::Flimmer);
+        let (hamsters, others): (Vec<UnitId>, Vec<UnitId>) = units
+            .iter()
+            .partition(|&&unit| is_work && self.is_hamster(unit));
+
+        self.orders
+            .extend(hamsters.into_iter().map(|unit| match refinery {
+                Some(refinery) => Command::Unload { unit, refinery },
+                None => Command::Harvest { unit, cell: to },
+            }));
+        self.orders.extend(self.simulation.group_move(&others, to));
+    }
+
+    fn is_hamster(&self, id: UnitId) -> bool {
+        let mut units = self.units().iter();
+        units.any(|unit| unit.id == id && unit.kind == UnitKind::Hamster)
     }
 
     pub fn order_attack(&mut self, units: &[UnitId], target: UnitId) {
@@ -171,6 +195,60 @@ mod tests {
         battle.advance();
         assert!(battle.units()[0].is_moving());
         assert!(battle.orders.is_empty());
+    }
+
+    #[test]
+    fn hamsters_work_where_other_units_only_drive() {
+        let map = Map::from_ron(
+            r#"(
+                terrain: [
+                    "............", "............", "..........**", "..........**", "............",
+                    "............", "............", "............",
+                ],
+                units: [
+                    (side: Blue, unit: Hamster, cell: (7, 1)),
+                    (side: Blue, unit: Spitzmaus, cell: (7, 6)),
+                ],
+                buildings: [(side: Blue, building: Raffinerie, cell: (1, 2))],
+            )"#,
+        )
+        .unwrap();
+        let (_, rules) = first_match();
+        let mut battle = Battle::new(map, rules);
+        let [hamster, spitzmaus] = [0, 1].map(UnitId);
+        let refinery = battle.simulation.buildings()[0].id;
+        let [field, building, ground] = [(10, 3), (4, 4), (7, 4)].map(Cell::from);
+
+        for (to, expected) in [
+            (
+                field,
+                Some(Command::Harvest {
+                    unit: hamster,
+                    cell: field,
+                }),
+            ),
+            (
+                building,
+                Some(Command::Unload {
+                    unit: hamster,
+                    refinery,
+                }),
+            ),
+            (ground, None),
+        ] {
+            battle.order_move(&[hamster, spitzmaus], to);
+            let orders = battle.take_orders();
+            assert_eq!(orders.len(), 2, "{to}");
+            let moves = |id| {
+                let mut orders = orders.iter();
+                orders.any(|order| matches!(order, Command::Move { unit, .. } if *unit == id))
+            };
+            assert!(moves(spitzmaus), "{to}");
+            match expected {
+                Some(command) => assert!(orders.contains(&command), "{to}"),
+                None => assert!(moves(hamster), "{to}"),
+            }
+        }
     }
 
     #[test]
