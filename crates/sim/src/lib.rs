@@ -14,6 +14,7 @@ mod harvest;
 pub mod map;
 mod occupancy;
 mod path;
+pub mod power;
 pub mod random;
 pub mod replay;
 pub mod rules;

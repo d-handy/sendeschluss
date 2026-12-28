@@ -15,6 +15,7 @@ use crate::harvest::{find_dock, find_field, harvest};
 use crate::map::{Cell, Map, StartBuilding, StartUnit, Terrain};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
 use crate::path::{find_path, is_path_open};
+use crate::power::Power;
 use crate::random::Random;
 use crate::rules::Rules;
 use crate::units::{Side, UnitKind, UnitRules, WeaponKind};
@@ -548,6 +549,12 @@ impl Simulation {
 
     fn construct(&mut self) {
         for side in [Side::Blue, Side::Red] {
+            if !self
+                .power(side)
+                .lets_produce(self.state.step, &self.rules.buildings)
+            {
+                continue;
+            }
             self.state.construction_yards[side as usize].advance(
                 side,
                 &self.state.buildings,
@@ -804,6 +811,10 @@ impl Simulation {
 
     pub fn credits(&self, side: Side) -> u32 {
         self.state.credits[side as usize]
+    }
+
+    pub fn power(&self, side: Side) -> Power {
+        Power::of(side, &self.state.buildings, &self.rules.buildings)
     }
 
     /// Buildings that this side has ordered and not placed yet.

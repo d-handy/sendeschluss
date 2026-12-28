@@ -90,6 +90,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Sides place finished buildings by command, on free ground with at most three free cells to another own building. At
   least one cell between buildings stays free. Units whose way is blocked by a new building search for another one, and
   `game` shows the building (#26).
+- Reaktors supply power, and the Raffinerie, the Kaserne and the Instandsetzungswerk use it. If a side uses more than it
+  supplies, it constructs at half speed. The values are in `assets/rules/buildings.ron` (#27).
 - Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed

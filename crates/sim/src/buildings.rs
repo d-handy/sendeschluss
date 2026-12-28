@@ -67,6 +67,8 @@ impl ConstructionValues {
 #[serde(deny_unknown_fields)]
 pub struct BuildingValues {
     health: NonZeroU16,
+    /// What the building supplies, or uses if it is negative.
+    power: i16,
     /// `None` if nobody can construct the building.
     construction: Option<ConstructionValues>,
 }
@@ -75,6 +77,11 @@ impl BuildingValues {
     /// Health of an undamaged building.
     pub fn health(&self) -> u32 {
         self.health.get().into()
+    }
+
+    /// What the building supplies, or uses if it is negative.
+    pub fn power(&self) -> i16 {
+        self.power
     }
 
     pub fn construction(&self) -> Option<&ConstructionValues> {
@@ -88,6 +95,8 @@ impl BuildingValues {
 pub struct BuildingRules {
     /// Largest number of free cells between a new building and the closest one of its side.
     max_gap: NonZeroU16,
+    /// Speed of the production while power is short, compared to the normal one.
+    shortage_speed_percent: NonZeroU16,
     kommandantur: BuildingValues,
     reaktor: BuildingValues,
     raffinerie: BuildingValues,
@@ -107,6 +116,10 @@ impl BuildingRules {
 
     pub(crate) fn max_gap(&self) -> u16 {
         self.max_gap.get()
+    }
+
+    pub(crate) fn shortage_speed_percent(&self) -> u16 {
+        self.shortage_speed_percent.get()
     }
 
     pub fn values(&self, kind: BuildingKind) -> &BuildingValues {
@@ -175,11 +188,12 @@ mod tests {
 
     const RULES: &str = "(
         max_gap: 3,
-        kommandantur: (health: 1, construction: None),
-        reaktor: (health: 2, construction: Some((cost: 9, seconds: 3, needs: Kommandantur))),
-        raffinerie: (health: 3, construction: None),
-        kaserne: (health: 4, construction: None),
-        instandsetzungswerk: (health: 5, construction: None),
+        shortage_speed_percent: 50,
+        kommandantur: (health: 1, power: 0, construction: None),
+        reaktor: (health: 2, power: 6, construction: Some((cost: 9, seconds: 3, needs: Kommandantur))),
+        raffinerie: (health: 3, power: 0, construction: None),
+        kaserne: (health: 4, power: 0, construction: None),
+        instandsetzungswerk: (health: 5, power: 0, construction: None),
     )";
 
     #[test]
@@ -221,8 +235,18 @@ mod tests {
     #[test]
     fn rejects_missing_types_unknown_types_and_zeros() {
         for (part, replacement, expected) in [
-            ("kaserne: (health: 4, construction: None),", "", "kaserne"),
+            (
+                "kaserne: (health: 4, power: 0, construction: None),",
+                "",
+                "kaserne",
+            ),
             ("max_gap: 3", "max_gap: 0", "zero"),
+            (
+                "shortage_speed_percent: 50",
+                "shortage_speed_percent: 0",
+                "zero",
+            ),
+            ("power: 6, ", "", "power"),
             ("health: 2", "health: 0", "zero"),
             ("cost: 9", "cost: 0", "zero"),
             ("seconds: 3", "seconds: 0", "zero"),
