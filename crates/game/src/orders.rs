@@ -83,19 +83,16 @@ fn read_keys(
     mut battle: ResMut<Battle>,
     mut mode: ResMut<ClickMode>,
 ) {
-    let has_armed = battle.has_armed(&selection.units);
-    if keys.just_pressed(ATTACK_MOVE_KEY) && has_armed {
-        *mode = ClickMode::AttackMove;
+    if keys.just_pressed(ATTACK_MOVE_KEY) {
+        prepare_attack_move(&battle, &selection, &mut mode);
     }
-    let is_stopping = keys.just_pressed(STOP_KEY) && !selection.units.is_empty();
-    if is_stopping {
-        commands.trigger(PlaySound::click());
-        battle.order_stop(&selection.units);
+    if keys.just_pressed(STOP_KEY) {
+        stop(&mut commands, &mut battle, &selection, &mut mode);
     }
     let is_possible = match *mode {
         ClickMode::Select | ClickMode::SetRallyPoint(_) => true,
         // The last armed unit may have been destroyed in the meantime.
-        ClickMode::AttackMove => has_armed && !is_stopping,
+        ClickMode::AttackMove => battle.has_armed(&selection.units),
         // The same goes for the Kommandantur, and the player may have cancelled the building.
         ClickMode::Place(building) => {
             battle.status(Product::Building(building)) == ProductStatus::Ready
@@ -103,6 +100,32 @@ fn read_keys(
     };
     if keys.just_pressed(KeyCode::Escape) || !is_possible {
         mode.set_if_neq(ClickMode::Select);
+    }
+}
+
+/// Lets the next click choose the goal of an attack move. Returns `false` if no selected unit has a weapon.
+pub fn prepare_attack_move(battle: &Battle, selection: &Selection, mode: &mut ClickMode) -> bool {
+    let is_possible = battle.has_armed(&selection.units);
+    if is_possible {
+        *mode = ClickMode::AttackMove;
+    }
+    is_possible
+}
+
+/// Stops the selected units, and does not wait for the goal of an attack move any more.
+pub fn stop(
+    commands: &mut Commands,
+    battle: &mut Battle,
+    selection: &Selection,
+    mode: &mut ClickMode,
+) {
+    if selection.units.is_empty() {
+        return;
+    }
+    commands.trigger(PlaySound::click());
+    battle.order_stop(&selection.units);
+    if *mode == ClickMode::AttackMove {
+        *mode = ClickMode::Select;
     }
 }
 

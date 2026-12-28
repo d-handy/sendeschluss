@@ -56,6 +56,20 @@
         spitzmaus: "SPITZMAUS",
         vielfrass: "VIELFRASS",
     ),
+    roles: (
+        hamster: "Gepanzerter Flimmer-Sammler · unbewaffnet",
+        wehrpflichtiger: "Günstige Infanterie · stark gegen Infanterie",
+        raketentrupp: "Panzerabwehr zu Fuß · stark gegen Fahrzeuge",
+        spitzmaus: "Schneller Spähwagen · stark gegen Infanterie",
+        vielfrass: "Schwerer Laserpanzer · stark gegen Fahrzeuge und Gebäude",
+    ),
+    selection: (
+        numbered: "{count} × {name}",
+        mixed: "{count} EINHEITEN",
+        health: "TP {percent} %",
+        attack_move: "ANGRIFFSBEWEGUNG · A",
+        stop: "STOPP · S",
+    ),
     volume: (
         effects: "TON {percent} %",
         music: "MUSIK {percent} %",

@@ -18,6 +18,8 @@ pub struct Texts {
     pub power: PowerTexts,
     pub sidebar: SidebarTexts,
     pub products: ProductNames,
+    pub roles: UnitRoles,
+    pub selection: SelectionTexts,
     pub volume: VolumeTexts,
 }
 
@@ -153,6 +155,57 @@ impl ProductNames {
     }
 }
 
+/// What the units are good for.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitRoles {
+    hamster: String,
+    wehrpflichtiger: String,
+    raketentrupp: String,
+    spitzmaus: String,
+    vielfrass: String,
+}
+
+impl UnitRoles {
+    pub fn role(&self, kind: UnitKind) -> &str {
+        match kind {
+            UnitKind::Hamster => &self.hamster,
+            UnitKind::Wehrpflichtiger => &self.wehrpflichtiger,
+            UnitKind::Raketentrupp => &self.raketentrupp,
+            UnitKind::Spitzmaus => &self.spitzmaus,
+            UnitKind::Vielfrass => &self.vielfrass,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectionTexts {
+    numbered: String,
+    mixed: String,
+    health: String,
+    pub attack_move: String,
+    pub stop: String,
+}
+
+impl SelectionTexts {
+    /// Several units of one type.
+    pub fn numbered(&self, count: usize, name: &str) -> String {
+        self.numbered
+            .replace("{count}", &count.to_string())
+            .replace("{name}", name)
+    }
+
+    /// Units of different types.
+    pub fn mixed(&self, count: usize) -> String {
+        self.mixed.replace("{count}", &count.to_string())
+    }
+
+    pub fn health(&self, percent: u32) -> String {
+        self.health.replace("{percent}", &percent.to_string())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeTexts {
@@ -205,6 +258,10 @@ mod tests {
             (texts.power.balance(110, 90), "90"),
             (texts.power.shortage(50), "50"),
             (texts.sidebar.in_work(62), "62"),
+            (texts.selection.numbered(3, "HAMSTER"), "3"),
+            (texts.selection.numbered(3, "HAMSTER"), "HAMSTER"),
+            (texts.selection.mixed(7), "7"),
+            (texts.selection.health(62), "62"),
             (texts.volume.effects(70), "70"),
             (texts.volume.music(50), "50"),
         ] {
