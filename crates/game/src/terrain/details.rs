@@ -10,7 +10,8 @@ use super::canal::CanalOutline;
 use super::mesh_builder::MeshBuilder;
 use super::noise::cell_noise;
 use super::roads::Roads;
-use super::rock_share;
+use super::{TerrainMap, rock_share};
+use crate::buildings::DisplayedBuilding;
 use crate::pixel_view::PIXELS_PER_CELL;
 
 // Shares of the ground cells
@@ -28,6 +29,9 @@ const POST_SPACING: f32 = 4.0;
 const POST_DISTANCE: f32 = 0.6;
 const POST_HEIGHT: f32 = 0.55;
 
+/// Details up to this distance in cells from a new building disappear. The largest bushes would reach into its walls.
+const BUILDING_MARGIN: f32 = 0.25;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Detail {
     Stone,
@@ -35,9 +39,45 @@ enum Detail {
     Post,
 }
 
-/// Adds the details that stand out of the ground.
-pub fn add_details(mesh: &mut MeshBuilder, map: &Map, outline: &CanalOutline, roads: &Roads) {
-    for (detail, place) in place_details(map, outline, roads) {
+/// All details of the map. They share one mesh, because hundreds of single ones would slow down the display.
+#[derive(Component)]
+pub struct Details(Vec<(Detail, Vec2)>);
+
+impl Details {
+    pub fn new(map: &Map, outline: &CanalOutline, roads: &Roads) -> Self {
+        Self(place_details(map, outline, roads))
+    }
+
+    pub fn mesh(&self, map: &Map) -> Mesh {
+        let mut mesh = MeshBuilder::new(map);
+        add_details(&mut mesh, &self.0);
+        mesh.build()
+    }
+}
+
+/// Removes the details on which a new building stands. They would stick out of it.
+pub fn clear_building_sites(
+    map: Res<TerrainMap>,
+    new_buildings: Query<&DisplayedBuilding, Added<DisplayedBuilding>>,
+    details: Single<(&mut Details, &mut Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if new_buildings.is_empty() {
+        return;
+    }
+    let (mut details, mut mesh) = details.into_inner();
+    let count = details.0.len();
+    for building in &new_buildings {
+        let site = building.footprint().inflate(BUILDING_MARGIN);
+        details.0.retain(|(_, place)| !site.contains(*place));
+    }
+    if details.0.len() < count {
+        mesh.0 = meshes.add(details.mesh(&map.0));
+    }
+}
+
+fn add_details(mesh: &mut MeshBuilder, details: &[(Detail, Vec2)]) {
+    for &(detail, place) in details {
         let random = cell_noise(place.x as i32, place.y as i32, 26);
         match detail {
             Detail::Stone => {
@@ -147,7 +187,11 @@ pub fn is_blade(point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use sim::buildings::BuildingKind;
+    use sim::units::Side;
+
     use super::*;
+    use crate::buildings::building_at;
 
     #[test]
     fn details_of_the_first_map_keep_roads_canal_and_rock_free() {
@@ -193,6 +237,37 @@ mod tests {
             .map(|y| format!("(side: Blue, building: Kaserne, cell: (0, {y})),"))
             .collect();
         assert_eq!(in_the_west(&details(&buildings)), 0);
+    }
+
+    #[test]
+    fn new_buildings_clear_their_site() {
+        let row = format!("{:?},", ".".repeat(20)).repeat(20);
+        let map = Map::from_ron(&format!("(terrain: [{row}])")).unwrap();
+        let details = Details::new(&map, &CanalOutline::new(&map), &Roads::new(&map));
+        let before = details.0.clone();
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .insert_resource(TerrainMap(map))
+            .add_systems(Update, clear_building_sites);
+        let world = app.world_mut();
+        let entity = world.spawn((details, Mesh3d::default())).id();
+        world.run_schedule(Update);
+        assert_eq!(world.get::<Details>(entity).unwrap().0, before);
+        assert_eq!(world.resource::<Assets<Mesh>>().len(), 0);
+
+        // Covers the cells (4, 5) to (8, 7).
+        let kommandantur = BuildingKind::Kommandantur;
+        world.spawn(building_at(0, Side::Blue, kommandantur, (4, 5)));
+        world.run_schedule(Update);
+        let site = Rect::new(3.75, 4.75, 9.25, 8.25);
+        let (covered, free): (Vec<_>, Vec<_>) = before
+            .into_iter()
+            .partition(|(_, place)| site.contains(*place));
+        assert!(!covered.is_empty());
+        assert_eq!(world.get::<Details>(entity).unwrap().0, free);
+        let mesh = world.get::<Mesh3d>(entity).unwrap();
+        assert!(world.resource::<Assets<Mesh>>().contains(&mesh.0));
     }
 
     #[test]

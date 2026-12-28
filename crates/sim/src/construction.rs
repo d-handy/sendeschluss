@@ -135,15 +135,13 @@ impl ConstructionYard {
 /// What speaks against a building at a certain place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
-    /// Cells of the building on which nothing can be built, row by row. Some can lie outside the map.
+    /// Cells of the building on which this side cannot build, row by row. Some can lie outside the map.
     pub blocked: Vec<Cell>,
-    /// Whether another building of the side is close enough.
-    pub is_in_reach: bool,
 }
 
 impl Site {
     pub fn is_valid(&self) -> bool {
-        self.blocked.is_empty() && self.is_in_reach
+        self.blocked.is_empty()
     }
 
     /// Checks the place for a building of this side with this north-western cell.
@@ -154,26 +152,48 @@ impl Site {
         buildings: &[Building],
         rules: &BuildingRules,
     ) -> Self {
-        let cells = || cells_from(cell, kind.size());
-        // Neighbours have the distance 1, but no free cell between them.
-        let gap_to = |building: &Building, cell| building.distance_to(cell).saturating_sub(1);
-        let is_blocked = |cell: &Cell| {
-            !map.is_free_ground(*cell)
-                || buildings.iter().any(|building| gap_to(building, *cell) < MIN_GAP)
-                // A vehicle right beside the building could not leave its cell any more.
-                || units.iter().any(|unit| {
-                    let mut places = unit.places();
-                    places.any(|place| are_close((unit.kind, place.cell), (unit.kind, *cell)))
-                })
-        };
-        Self {
-            blocked: cells().filter(is_blocked).collect(),
-            is_in_reach: buildings
-                .iter()
-                .filter(|building| building.side == side)
-                .any(|building| cells().any(|cell| gap_to(building, cell) <= rules.max_gap())),
-        }
+        let mut blocked: Vec<_> = cells_from(cell, kind.size()).collect();
+        blocked.retain(|cell| {
+            !is_in_reach(*cell, side, buildings, rules) || !is_free(*cell, map, units, buildings)
+        });
+        Self { blocked }
     }
+}
+
+/// All cells on which this side can build, row by row.
+pub(crate) fn buildable_cells(
+    side: Side,
+    map: &Map,
+    units: &[Unit],
+    buildings: &[Building],
+    rules: &BuildingRules,
+) -> Vec<Cell> {
+    let size = (map.width() as u16, map.height() as u16);
+    cells_from(Cell { x: 0, y: 0 }, size)
+        .filter(|cell| {
+            is_in_reach(*cell, side, buildings, rules) && is_free(*cell, map, units, buildings)
+        })
+        .collect()
+}
+
+/// Free cells between the building and this cell. Neighbours have the distance 1, but no free cell between them.
+fn gap_to(building: &Building, cell: Cell) -> u16 {
+    building.distance_to(cell).saturating_sub(1)
+}
+
+fn is_in_reach(cell: Cell, side: Side, buildings: &[Building], rules: &BuildingRules) -> bool {
+    let mut own = buildings.iter().filter(|building| building.side == side);
+    own.any(|building| gap_to(building, cell) <= rules.max_gap())
+}
+
+fn is_free(cell: Cell, map: &Map, units: &[Unit], buildings: &[Building]) -> bool {
+    map.is_free_ground(cell)
+        && buildings.iter().all(|building| gap_to(building, cell) >= MIN_GAP)
+        // A vehicle right beside the building could not leave its cell any more.
+        && !units.iter().any(|unit| {
+            let mut places = unit.places();
+            places.any(|place| are_close((unit.kind, place.cell), (unit.kind, cell)))
+        })
 }
 
 #[cfg(test)]
@@ -410,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn site_names_the_cells_without_free_ground() {
+    fn only_free_ground_of_the_map_is_free() {
         let map = Map::from_ron(
             r##"(
                 terrain: ["#~=....", "T*.....", "......."],
@@ -427,11 +447,10 @@ mod tests {
             // The map ends in the east and in the south.
             ((5, 1), vec![(7, 1), (7, 2), (5, 3), (6, 3), (7, 3)]),
         ] {
-            let place = (Side::Blue, BuildingKind::Reaktor, cell.into());
-            let site = Site::check(place, &map, &[], &[], &rules());
+            let mut cells: Vec<_> = cells_from(cell.into(), (3, 3)).collect();
+            cells.retain(|cell| !is_free(*cell, &map, &[], &[]));
             let blocked: Vec<_> = blocked.into_iter().map(Cell::from).collect();
-            assert_eq!(site.blocked, blocked, "{cell:?}");
-            assert!(!site.is_valid(), "{cell:?} is far from the base");
+            assert_eq!(cells, blocked, "{cell:?}");
         }
     }
 
@@ -450,31 +469,30 @@ mod tests {
     }
 
     #[test]
-    fn one_to_three_cells_stay_free_between_buildings() {
+    fn whole_building_stands_one_to_five_free_cells_from_the_base() {
         let simulation = beside_a_kommandantur("");
-        for (cell, blocked, is_in_reach) in [
-            ((15, 10), vec![(15, 10), (15, 11), (15, 12)], true),
-            ((16, 10), vec![], true),
-            ((18, 10), vec![], true),
-            ((19, 10), vec![], false),
-            ((15, 13), vec![(15, 13)], true),
-            ((16, 14), vec![], true),
-            ((18, 16), vec![], true),
-            ((18, 17), vec![], false),
-            ((4, 10), vec![], true),
-            ((3, 10), vec![], false),
+        for (cell, blocked) in [
+            ((15, 10), vec![(15, 10), (15, 11), (15, 12)]),
+            ((16, 10), vec![]),
+            ((18, 10), vec![]),
+            ((19, 10), vec![(21, 10), (21, 11), (21, 12)]),
+            ((15, 13), vec![(15, 13)]),
+            ((18, 16), vec![]),
+            (
+                (19, 17),
+                vec![(21, 17), (21, 18), (19, 19), (20, 19), (21, 19)],
+            ),
+            ((4, 10), vec![]),
+            ((3, 10), vec![(3, 10), (3, 11), (3, 12)]),
         ] {
-            let blocked = blocked.into_iter().map(Cell::from).collect();
-            let expected = Site {
-                blocked,
-                is_in_reach,
-            };
+            let blocked: Vec<_> = blocked.into_iter().map(Cell::from).collect();
             let site = simulation.site(Side::Blue, BuildingKind::Reaktor, cell.into());
-            assert_eq!(site, expected, "{cell:?}");
+            assert_eq!(site.is_valid(), blocked.is_empty(), "{cell:?}");
+            assert_eq!(site.blocked, blocked, "{cell:?}");
         }
 
         let enemy = simulation.site(Side::Red, BuildingKind::Reaktor, (16, 10).into());
-        assert!(enemy.blocked.is_empty() && !enemy.is_in_reach);
+        assert_eq!(enemy.blocked.len(), 9);
     }
 
     #[test]
@@ -491,6 +509,27 @@ mod tests {
             let blocked: Vec<_> = blocked.into_iter().map(Cell::from).collect();
             assert_eq!(site.blocked, blocked, "{unit} at {cell:?}");
         }
+    }
+
+    #[test]
+    fn buildable_cells_surround_the_base() {
+        let simulation =
+            beside_a_kommandantur("(side: Red, unit: Wehrpflichtiger, cell: (17, 11))");
+        let buildable = simulation.buildable_cells(Side::Blue);
+        // The base with a margin of six cells, without the building, its neighbours and the soldier.
+        assert_eq!(buildable.len(), 17 * 15 - 7 * 5 - 1);
+        for (cell, is_buildable) in [
+            ((16, 11), true),
+            ((17, 11), false),
+            ((20, 11), true),
+            ((21, 11), false),
+            ((15, 11), false),
+            ((4, 4), true),
+            ((3, 4), false),
+        ] {
+            assert_eq!(buildable.contains(&cell.into()), is_buildable, "{cell:?}");
+        }
+        assert!(simulation.buildable_cells(Side::Red).is_empty());
     }
 
     #[test]

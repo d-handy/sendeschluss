@@ -7,6 +7,7 @@ use sim::buildings::BuildingKind;
 use sim::simulation::Target;
 use sim::status::ProductStatus;
 
+use crate::announcer::Announcement;
 use crate::battle::{Battle, Product};
 use crate::camera::pixels_per_cell;
 use crate::main_menu::{PHOSPHOR, RED, Screen};
@@ -70,7 +71,7 @@ enum Goal {
 
 /// The cursor and what lies below it.
 #[derive(SystemParam)]
-struct Pointer<'w, 's> {
+pub struct Pointer<'w, 's> {
     cursor: MapCursor<'w, 's>,
     frames: Frames<'w, 's>,
 }
@@ -105,7 +106,7 @@ fn read_keys(
     }
 }
 
-fn give_orders(
+pub fn give_orders(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Pointer,
@@ -132,7 +133,13 @@ fn give_orders(
     let point = (place + 0.5) / pixels_per_cell();
     let is_done = match *mode {
         ClickMode::Select | ClickMode::AttackMove => None,
-        ClickMode::Place(building) => Some(battle.place(building, point)),
+        ClickMode::Place(building) => {
+            let is_placed = battle.place(building, point);
+            if !is_placed {
+                commands.trigger(Announcement::InvalidSite);
+            }
+            Some(is_placed)
+        }
         ClickMode::SetRallyPoint(building) => {
             let cell = battle.cell_at(point);
             if let Some(cell) = cell {
@@ -499,12 +506,20 @@ mod tests {
         app
     }
 
+    #[derive(Resource, Default)]
+    struct Announcements(Vec<Announcement>);
+
     const PLACE_REAKTOR: ClickMode = ClickMode::Place(BuildingKind::Reaktor);
 
     #[test]
     fn left_click_places_a_ready_building_around_the_cursor() {
         let mut app = app_with_a_ready_reaktor();
         record_sounds(&mut app);
+        app.init_resource::<Announcements>().add_observer(
+            |announcement: On<Announcement>, mut announcements: ResMut<Announcements>| {
+                announcements.0.push(*announcement);
+            },
+        );
         app.insert_resource(PLACE_REAKTOR);
         // The Kommandantur stands there, so the building still waits for another click.
         let occupied = Vec2::new(35.5, 47.5);
@@ -519,6 +534,8 @@ mod tests {
         };
         assert_eq!(click(&mut app, MouseButton::Left, GROUND), [expected]);
         assert_eq!(take_sounds(app.world_mut()), [Sound::Click]);
+        let announcements = &app.world().resource::<Announcements>().0;
+        assert_eq!(*announcements, [Announcement::InvalidSite]);
         assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
     }
 

@@ -16,6 +16,7 @@ mod outline;
 mod overlay;
 mod palette;
 mod pixel_view;
+mod placement;
 mod rally_point;
 mod selection;
 mod sidebar;
@@ -55,6 +56,7 @@ use crate::orders::OrdersPlugin;
 use crate::outline::OutlinePlugin;
 use crate::overlay::OverlayPlugin;
 use crate::pixel_view::PixelViewPlugin;
+use crate::placement::PlacementPlugin;
 use crate::rally_point::RallyPointPlugin;
 use crate::selection::SelectionPlugin;
 use crate::sidebar::SidebarPlugin;
@@ -147,6 +149,7 @@ fn main() -> AppExit {
         AnnouncerPlugin,
         SidebarPlugin,
         RallyPointPlugin,
+        PlacementPlugin,
         MainMenuPlugin,
         VolumePlugin,
         SoundsPlugin,

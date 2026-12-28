@@ -87,9 +87,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `sim` constructs buildings by command. A side needs a Kommandantur, constructs one building at a time and pays for it
   bit by bit. Without credits, the work rests. The costs, times and required buildings are in
   `assets/rules/buildings.ron` (#26).
-- Sides place finished buildings by command, on free ground with at most three free cells to another own building. At
-  least one cell between buildings stays free. Units whose way is blocked by a new building search for another one, and
-  `game` shows the building (#26).
+- Sides place finished buildings by command, on free ground close to another own building. At least one
+  cell between buildings stays free. Units whose way is blocked by a new building search for another one, and `game`
+  shows the building (#26).
 - Reaktors supply power, and the Raffinerie, the Kaserne and the Instandsetzungswerk use it. If a side uses more than it
   supplies, it constructs at half speed. The values are in `assets/rules/buildings.ron` (#27).
 - Sides order infantry from the Kaserne and vehicles from the Instandsetzungswerk by command. Both have a queue with up to
@@ -101,6 +101,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   click on a tile orders, and a right click cancels. The tiles show the price, the progress and why the work rests (#29).
 - After a click on the tile of a finished building, a left click on the map places it. The button "Sammelpunkt" sets the
   rally point of the open tab in the same way, and a flag marks it. Escape and a right click on the map end both (#29).
+- While the player places a building, colours show all cells on which it can stand and which ones under the cursor are
+  blocked. No cell of it can be more than five free cells away from the base. After a click on a blocked site, Kniffka
+  rejects it (#30).
 - Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed
@@ -115,5 +118,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Bushes, stones and reflector posts no longer stick out of new buildings (#30).
 - The mouse cursor stays in the window during the battle. With two monitors, it used to leave the screen edge, and the
   camera stopped (#70).
