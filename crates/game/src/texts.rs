@@ -62,6 +62,7 @@ impl MenuTexts {
 pub struct AnnouncerTexts {
     pub name: String,
     pub greeting: String,
+    pub invalid_site: String,
 }
 
 #[derive(Debug, Deserialize)]

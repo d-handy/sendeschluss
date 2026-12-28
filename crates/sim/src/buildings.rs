@@ -87,7 +87,7 @@ impl BuildingValues {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildingRules {
-    /// Largest number of free cells between a new building and the closest one of its side.
+    /// Largest number of free cells between any cell of a new building and the closest building of its side.
     max_gap: NonZeroU16,
     /// Speed of the production while power is short, compared to the normal one.
     shortage_speed_percent: NonZeroU16,

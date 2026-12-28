@@ -8,7 +8,7 @@ use crate::angle::Angle;
 use crate::buildings::{Building, BuildingId, BuildingKind};
 use crate::checksum::checksum;
 use crate::combat::{fight, follow_orders};
-use crate::construction::{ConstructionYard, Site};
+use crate::construction::{ConstructionYard, Site, buildable_cells};
 use crate::flimmer::{FlimmerCell, grow};
 use crate::group;
 use crate::harvest::{find_dock, find_field, harvest};
@@ -972,6 +972,17 @@ impl Simulation {
     pub fn site(&self, side: Side, building: BuildingKind, cell: Cell) -> Site {
         Site::check(
             (side, building, cell),
+            &self.map,
+            &self.state.units,
+            &self.state.buildings,
+            &self.rules.buildings,
+        )
+    }
+
+    /// All cells on which this side can build. A building can stand where it covers no others.
+    pub fn buildable_cells(&self, side: Side) -> Vec<Cell> {
+        buildable_cells(
+            side,
             &self.map,
             &self.state.units,
             &self.state.buildings,

@@ -20,6 +20,7 @@
     announcer: (
         name: "STABSFELDWEBEL KNIFFKA",
         greeting: "Ihre Basis wird angegriffen! Für Support, ziehen Sie eine Nummer.",
+        invalid_site: "Standort nicht genehmigungsfähig.",
     ),
     account: (
         title: "HAUSHALTSMITTEL",

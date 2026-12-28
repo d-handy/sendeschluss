@@ -5,8 +5,8 @@
 //
 // `power` is what a building supplies, or with a minus sign what it uses.
 (
-    // Largest number of free cells between a new building and the closest one of its side.
-    max_gap: 3,
+    // Largest number of free cells between any cell of a new building and the closest building of its side.
+    max_gap: 5,
     // Speed of the production while the buildings of a side use more power than they supply.
     shortage_speed_percent: 50,
     // Nobody can construct a second Kommandantur or replace a destroyed one.

@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use sim::map::{Map, Terrain};
 
 use self::canal::CanalOutline;
+use self::details::Details;
 use self::mesh_builder::MeshBuilder;
 use self::noise::cell_noise;
 use self::roads::Roads;
@@ -32,7 +33,8 @@ pub struct TerrainPlugin {
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(TerrainMap(self.map.clone()))
-            .add_systems(Startup, spawn_terrain);
+            .add_systems(Startup, spawn_terrain)
+            .add_systems(Update, details::clear_building_sites);
     }
 }
 
@@ -61,7 +63,6 @@ fn spawn_terrain(
     add_rocks(&mut coloured, map);
     woods::add_trees(&mut coloured, map);
     props::add_props(&mut coloured, map);
-    details::add_details(&mut coloured, map, &outline, &roads);
     for bridge in &bridges {
         add_bridge(&mut ground, &mut coloured, *bridge);
     }
@@ -82,12 +83,19 @@ fn spawn_terrain(
             })),
         ));
     }
+    let outlined = outlined_materials.add(OutlinedMaterial {
+        base: matt,
+        extension: DarkOutline::default(),
+    });
     commands.spawn((
         Mesh3d(meshes.add(coloured.build())),
-        MeshMaterial3d(outlined_materials.add(OutlinedMaterial {
-            base: matt,
-            extension: DarkOutline::default(),
-        })),
+        MeshMaterial3d(outlined.clone()),
+    ));
+    let details = Details::new(map, &outline, &roads);
+    commands.spawn((
+        Mesh3d(meshes.add(details.mesh(map))),
+        MeshMaterial3d(outlined),
+        details,
     ));
 
     let lamp_colour = LinearRgba::rgb(1.0, 0.45, 0.10);

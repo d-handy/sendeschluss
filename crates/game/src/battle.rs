@@ -6,6 +6,7 @@ use bevy::prelude::*;
 #[cfg(test)]
 use sim::buildings::BuildingRules;
 use sim::buildings::{Building, BuildingKind};
+use sim::construction::Site;
 use sim::flimmer::FlimmerCell;
 #[cfg(test)]
 use sim::flimmer::FlimmerRules;
@@ -172,15 +173,27 @@ impl Battle {
         is_possible
     }
 
-    /// Places a building that is ready, with its middle as close to this point of the map as possible. Returns `false`
-    /// if the site is not valid.
-    pub fn place(&mut self, building: BuildingKind, point: Vec2) -> bool {
+    /// The north-western cell and the site of a building with its middle as close to this point of the map as possible.
+    /// `None` if the point is outside the map.
+    pub fn site_at(&self, building: BuildingKind, point: Vec2) -> Option<(Cell, Site)> {
+        self.cell_at(point)?;
         let (width, height) = building.size();
         let corner = (point - Vec2::new(width.into(), height.into()) / 2.0).round();
-        let Some(cell) = self.cell_at(corner) else {
+        let cell = self.cell_at(corner.max(Vec2::ZERO))?;
+        Some((cell, self.simulation.site(PLAYER, building, cell)))
+    }
+
+    /// All cells on which the player can build.
+    pub fn buildable_cells(&self) -> Vec<Cell> {
+        self.simulation.buildable_cells(PLAYER)
+    }
+
+    /// Places a building that is ready, see [`Battle::site_at`]. Returns `false` if the site is not valid.
+    pub fn place(&mut self, building: BuildingKind, point: Vec2) -> bool {
+        let Some((cell, site)) = self.site_at(building, point) else {
             return false;
         };
-        let is_valid = self.simulation.site(PLAYER, building, cell).is_valid();
+        let is_valid = site.is_valid();
         if is_valid {
             self.orders.push(Command::Place {
                 side: PLAYER,

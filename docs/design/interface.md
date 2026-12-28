@@ -78,7 +78,7 @@ Build tiles are 146 wide and show the rendered model (64 × 48 at 2×). Tabs: bu
 |---|---|
 | Build tile | Ready to place, available, under construction (clock wipe), queued (counter top right), halted (account empty), locked |
 | Selection | Single unit, mixed group, building |
-| Building site | Valid (cells green), invalid (blocked cells red) |
+| Building site | Valid (cells green), invalid (blocked cells red). All cells on which the player can build are faintly green. |
 | Cursor | Pointer, move, attack, harvest, not possible |
 | Warnings | Power shortfall (bar beyond the white mark), account empty (readout red), attack marker on the minimap |
 | Match end | Banner across the world for victory and for defeat, leading to the after-action report |
