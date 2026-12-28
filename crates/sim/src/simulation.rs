@@ -13,11 +13,12 @@ use crate::flimmer::{FlimmerCell, grow};
 use crate::group;
 use crate::harvest::{find_dock, find_field, harvest};
 use crate::map::{Cell, Map, StartBuilding, StartUnit, Terrain};
-use crate::occupancy::{Obstacles, Place, are_close, free_place};
+use crate::occupancy::{Obstacles, Place, are_close, free_place, new_place};
 use crate::path::{find_path, is_path_open};
 use crate::power::Power;
 use crate::random::Random;
 use crate::rules::Rules;
+use crate::training::Training;
 use crate::units::{Side, UnitKind, UnitRules, WeaponKind};
 
 pub const STEPS_PER_SECOND: u32 = 20;
@@ -399,7 +400,7 @@ pub enum Command {
         side: Side,
         building: BuildingKind,
     },
-    /// The side places a building that is ready, if the [`Site`] is valid.
+    /// The side places a building that is ready, if the [`Site`] is valid. A Raffinerie comes with a Hamster.
     Place {
         side: Side,
         building: BuildingKind,
@@ -410,6 +411,22 @@ pub enum Command {
     CancelConstruction {
         side: Side,
         building: BuildingKind,
+    },
+    /// The side orders this unit, if it can.
+    Train {
+        side: Side,
+        unit: UnitKind,
+    },
+    /// The side gives up the last unit of this type that it has ordered, and gets back what it has paid.
+    CancelTraining {
+        side: Side,
+        unit: UnitKind,
+    },
+    /// New units from this type of building drive to the cell.
+    SetRallyPoint {
+        side: Side,
+        building: BuildingKind,
+        cell: Cell,
     },
 }
 
@@ -427,15 +444,21 @@ struct State {
     step: u32,
     random: Random,
     units: Vec<Unit>,
+    /// Number of the next new unit. Numbers of dead units are not used again.
+    next_unit: UnitId,
     buildings: Vec<Building>,
     /// Number of the next new building. Numbers of destroyed buildings are not used again.
     next_building: BuildingId,
+    /// New refineries whose Hamster has not found room beside them yet.
+    refineries_with_hamster: Vec<BuildingId>,
     /// The cells of all fields, row by row.
     flimmer: Vec<FlimmerCell>,
     /// Credits of each [`Side`].
     credits: [u32; 2],
     /// Construction yard of each [`Side`].
     construction_yards: [ConstructionYard; 2],
+    /// Ordered units of each [`Side`].
+    training: [Training; 2],
     /// Units that need a path, in the order in which they asked for it.
     path_requests: VecDeque<UnitId>,
 }
@@ -453,7 +476,7 @@ impl Simulation {
     /// Places the start units and the buildings of the map and numbers each kind in this order, starting at 0. All
     /// Flimmer fields are full.
     pub fn new(map: Map, rules: Rules, seed: u64) -> Self {
-        let units = (0..)
+        let units: Vec<_> = (0..)
             .zip(map.start_units())
             .map(|(id, start)| Unit::new(UnitId(id), start, &rules.units))
             .collect();
@@ -461,7 +484,8 @@ impl Simulation {
             .zip(map.buildings())
             .map(|(id, start)| Building::new(BuildingId(id), start, &rules.buildings))
             .collect();
-        // The buildings fit on a map, so the number does not overflow.
+        // Units and buildings fit on a map, so the numbers do not overflow.
+        let next_unit = UnitId(units.len() as u32);
         let next_building = BuildingId(buildings.len() as u32);
         let flimmer = map
             .cells_row_by_row()
@@ -479,11 +503,14 @@ impl Simulation {
                 step: 0,
                 random: Random::new(seed),
                 units,
+                next_unit,
                 buildings,
                 next_building,
+                refineries_with_hamster: Vec::new(),
                 flimmer,
                 credits,
                 construction_yards: Default::default(),
+                training: Default::default(),
                 path_requests: VecDeque::new(),
             },
             shots: Vec::new(),
@@ -510,7 +537,8 @@ impl Simulation {
             &mut self.state.credits,
             &mut self.state.path_requests,
         );
-        self.construct();
+        self.produce();
+        self.bring_out_new_units();
         set_paces(&mut self.state.units, &self.rules.units);
         self.search_paths();
         for index in 0..self.state.units.len() {
@@ -547,7 +575,8 @@ impl Simulation {
         );
     }
 
-    fn construct(&mut self) {
+    /// Continues the construction and the training of both sides.
+    fn produce(&mut self) {
         for side in [Side::Blue, Side::Red] {
             if !self
                 .power(side)
@@ -561,7 +590,77 @@ impl Simulation {
                 &self.rules.buildings,
                 &mut self.state.credits[side as usize],
             );
+            self.state.training[side as usize].advance(
+                side,
+                &self.state.buildings,
+                &self.rules.units,
+                &mut self.state.credits[side as usize],
+            );
         }
+    }
+
+    /// Lets finished units and the Hamsters of new refineries appear on the map, if there is room.
+    fn bring_out_new_units(&mut self) {
+        for side in [Side::Blue, Side::Red] {
+            for kind in self.state.training[side as usize].finished(&self.rules.units) {
+                let exit = self
+                    .state
+                    .buildings
+                    .iter()
+                    .filter(|building| building.side == side && building.kind == kind.trained_in())
+                    .find_map(|building| self.find_exit(kind, building));
+                let Some(unit) = exit else {
+                    continue;
+                };
+                let id = self.add_unit(unit);
+                self.state.training[side as usize].release(kind);
+                let rally_point = self.training(side).queue(kind).rally_point();
+                if let Some(cell) = rally_point
+                    && kind != UnitKind::Hamster
+                {
+                    for command in self.group_move(&[id], cell) {
+                        self.apply(command);
+                    }
+                }
+            }
+        }
+        for id in std::mem::take(&mut self.state.refineries_with_hamster) {
+            let mut buildings = self.state.buildings.iter();
+            let Some(refinery) = buildings.find(|building| building.id == id) else {
+                continue;
+            };
+            match self.find_exit(UnitKind::Hamster, refinery) {
+                Some(hamster) => {
+                    self.add_unit(hamster);
+                }
+                None => self.state.refineries_with_hamster.push(id),
+            }
+        }
+    }
+
+    /// Creates a unit on the best free cell beside the building, or `None` if there is none.
+    fn find_exit(&self, kind: UnitKind, building: &Building) -> Option<Unit> {
+        let exits = building.exits(kind);
+        let place = exits
+            .into_iter()
+            .filter(|cell| self.map.is_open_to(kind, *cell))
+            .find_map(|cell| new_place(&self.state.units, kind, cell))?;
+        let start = StartUnit {
+            side: building.side,
+            unit: kind,
+            cell: place.cell,
+        };
+        let mut unit = Unit::new(self.state.next_unit, &start, &self.rules.units);
+        unit.place = place;
+        unit.position = place.position();
+        Some(unit)
+    }
+
+    fn add_unit(&mut self, unit: Unit) -> UnitId {
+        let id = unit.id;
+        self.state.next_unit = UnitId(id.0 + 1);
+        self.state.units.push(unit);
+        id
     }
 
     /// Places a building that is ready. Units whose way leads through it search for another one.
@@ -582,6 +681,9 @@ impl Simulation {
         };
         let building = Building::new(id, &start, &self.rules.buildings);
         self.map.occupy(building.cells());
+        if building.kind == BuildingKind::Raffinerie {
+            self.state.refineries_with_hamster.push(id);
+        }
         self.state.buildings.push(building);
 
         for unit in &mut self.state.units {
@@ -758,6 +860,22 @@ impl Simulation {
                 let refund = yard.cancel(building, &self.rules.buildings);
                 self.state.credits[side as usize] += refund;
             }
+            Command::Train { side, unit } => {
+                self.state.training[side as usize].order(unit, side, &self.state.buildings);
+            }
+            Command::SetRallyPoint {
+                side,
+                building,
+                cell,
+            } => {
+                if self.map.terrain(cell.x.into(), cell.y.into()).is_some() {
+                    self.state.training[side as usize].set_rally_point(building, cell);
+                }
+            }
+            Command::CancelTraining { side, unit } => {
+                let refund = self.state.training[side as usize].cancel(unit, &self.rules.units);
+                self.state.credits[side as usize] += refund;
+            }
         }
     }
 
@@ -820,6 +938,11 @@ impl Simulation {
     /// Buildings that this side has ordered and not placed yet.
     pub fn construction_yard(&self, side: Side) -> &ConstructionYard {
         &self.state.construction_yards[side as usize]
+    }
+
+    /// Units that this side has ordered.
+    pub fn training(&self, side: Side) -> &Training {
+        &self.state.training[side as usize]
     }
 
     /// Checks whether this side could place a building with this north-western cell. It need not be ready.
@@ -1272,6 +1395,68 @@ mod tests {
         construct_reaktor(&mut simulation);
         simulation.advance(&[PLACE_REAKTOR]);
         assert_eq!(simulation.buildings()[1].id, BuildingId(2));
+    }
+
+    /// A blue base whose Raffinerie is ready. The Flimmer lies in the south.
+    fn with_a_ready_raffinerie() -> Simulation {
+        let open = "....................";
+        let rows = [&[open; 15][..], &["....****............"; 2], &[open; 4]].concat();
+        let map = Map::from_ron(&format!(
+            "(
+                terrain: {rows:?},
+                credits: 5000,
+                buildings: [
+                    (side: Blue, building: Kommandantur, cell: (2, 4)),
+                    (side: Blue, building: Reaktor, cell: (2, 0)),
+                ],
+            )"
+        ))
+        .unwrap();
+        let mut simulation = Simulation::new(map, rules_of_the_game(), 1);
+        let (side, building) = (Side::Blue, BuildingKind::Raffinerie);
+        simulation.advance(&[Command::Construct { side, building }]);
+        while simulation.construction_yard(side).ready().is_empty() {
+            assert!(simulation.construction_yard(side).current().is_some());
+            simulation.advance(&[]);
+        }
+        simulation
+    }
+
+    const PLACE_RAFFINERIE: Command = Command::Place {
+        side: Side::Blue,
+        building: BuildingKind::Raffinerie,
+        cell: Cell { x: 8, y: 4 },
+    };
+
+    #[test]
+    fn placed_raffinerie_comes_with_one_hamster_that_starts_to_work() {
+        let mut simulation = with_a_ready_raffinerie();
+        simulation.advance(&[PLACE_RAFFINERIE]);
+        assert_eq!(simulation.units().len(), 1);
+        let hamster = &simulation.units()[0];
+        assert_eq!(
+            (hamster.side, hamster.kind),
+            (Side::Blue, UnitKind::Hamster)
+        );
+
+        let credits = simulation.credits(Side::Blue);
+        for _ in 0..3000 {
+            simulation.advance(&[]);
+        }
+        assert_eq!(simulation.units().len(), 1);
+        assert!(simulation.credits(Side::Blue) > credits);
+    }
+
+    #[test]
+    fn numbers_of_dead_units_are_not_used_again() {
+        let mut simulation = with_a_ready_raffinerie();
+        simulation.advance(&[PLACE_RAFFINERIE]);
+        assert_eq!(simulation.units()[0].id, UnitId(0));
+        simulation.state.units.clear();
+        let refinery = simulation.buildings()[2].id;
+        simulation.state.refineries_with_hamster.push(refinery);
+        simulation.advance(&[]);
+        assert_eq!(simulation.units()[0].id, UnitId(1));
     }
 
     /// Fails if a unit stands on a cell that is closed to it, or if its path leads there.

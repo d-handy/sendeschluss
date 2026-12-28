@@ -92,6 +92,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `game` shows the building (#26).
 - Reaktors supply power, and the Raffinerie, the Kaserne and the Instandsetzungswerk use it. If a side uses more than it
   supplies, it constructs at half speed. The values are in `assets/rules/buildings.ron` (#27).
+- Sides order infantry from the Kaserne and vehicles from the Instandsetzungswerk by command. Both have a queue with up to
+  nine units of each type, and a side pays for them one after the other. The costs and times are in
+  `assets/rules/units.ron` (#28).
+- New units appear on a free cell beside their building and drive to its rally point if there is one. If there is no
+  room, they wait. A new Raffinerie comes with a Hamster (#28).
 - Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed

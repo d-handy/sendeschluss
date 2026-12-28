@@ -6,6 +6,8 @@ use fixed::types::I32F32;
 use ron::error::SpannedError;
 use serde::Deserialize;
 
+use crate::buildings::BuildingKind;
+use crate::price::Price;
 use crate::simulation::STEPS_PER_SECOND;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -22,6 +24,15 @@ impl UnitKind {
         match self {
             Self::Hamster | Self::Spitzmaus | Self::Vielfrass => true,
             Self::Wehrpflichtiger | Self::Raketentrupp => false,
+        }
+    }
+
+    /// The building that a side needs to get this unit.
+    pub fn trained_in(self) -> BuildingKind {
+        if self.is_vehicle() {
+            BuildingKind::Instandsetzungswerk
+        } else {
+            BuildingKind::Kaserne
         }
     }
 }
@@ -92,6 +103,7 @@ struct DamageTable {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitValues {
+    price: Price,
     speed_cells_per_minute: NonZeroU16,
     health: NonZeroU16,
     armour: Armour,
@@ -99,6 +111,10 @@ pub struct UnitValues {
 }
 
 impl UnitValues {
+    pub fn price(&self) -> Price {
+        self.price
+    }
+
     pub fn speed_cells_per_step(&self) -> I32F32 {
         I32F32::from(self.speed_cells_per_minute.get()) / I32F32::from_num(60 * STEPS_PER_SECOND)
     }
@@ -179,7 +195,9 @@ impl UnitRules {
 #[cfg(test)]
 pub(crate) fn rules_text(speeds: [u16; 5]) -> String {
     let [hamster, wehrpflichtiger, raketentrupp, spitzmaus, vielfrass] = speeds.map(|speed| {
-        format!("(speed_cells_per_minute: {speed}, health: 100, armour: Light, weapon: None)")
+        format!(
+            "(price: (cost: 1, seconds: 1), speed_cells_per_minute: {speed}, health: 100, armour: Light, weapon: None)"
+        )
     });
     format!(
         "(
@@ -259,6 +277,7 @@ mod tests {
         for (replacement, expected) in [
             (String::new(), "spitzmaus"),
             (spitzmaus.replace("180", "0"), "zero"),
+            (spitzmaus.replace("cost: 1", "cost: 0"), "zero"),
             (spitzmaus.replace("health: 100", "health: 0"), "zero"),
             (
                 format!(

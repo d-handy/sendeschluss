@@ -46,7 +46,7 @@ impl Plugin for UnitsPlugin {
             .add_observer(find_turret)
             .add_systems(
                 FixedUpdate,
-                (follow_simulation, show_loads)
+                (follow_simulation, show_loads, spawn_units)
                     .after(advance_battle)
                     .run_if(in_state(Screen::Battle)),
             )
@@ -279,8 +279,17 @@ pub fn model_path(kind: UnitKind) -> &'static str {
     }
 }
 
-fn spawn_units(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetServer>) {
+/// Shows the units of the map and those that have appeared since the last step.
+fn spawn_units(
+    mut commands: Commands,
+    battle: Res<Battle>,
+    assets: Res<AssetServer>,
+    displayed: Query<&DisplayedUnit>,
+) {
     for unit in battle.units() {
+        if displayed.iter().any(|shown| shown.id == unit.id) {
+            continue;
+        }
         // Blue starts in the west, red in the east.
         let heading = match unit.side {
             Side::Blue => 0.0,
@@ -641,6 +650,33 @@ mod tests {
             // Units stand on whole pixels.
             assert!(muzzle.distance(expected) < 0.03, "{kind:?}: {muzzle}");
         }
+    }
+
+    #[test]
+    fn spawns_only_units_that_are_not_displayed_yet() {
+        let map = Map::from_ron(include_str!("../../../assets/maps/manoever.ron")).unwrap();
+        let rules = rules_of_the_game();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<WorldAsset>()
+            .add_plugins(BattlePlugin { map, rules })
+            .add_systems(Update, spawn_units);
+        let world = app.world_mut();
+        // The others are missing, as if they had just left their building.
+        world.spawn(DisplayedUnit {
+            id: UnitId(0),
+            side: Side::Blue,
+            kind: UnitKind::Hamster,
+        });
+        for _ in 0..2 {
+            world.run_schedule(Update);
+        }
+
+        let mut displayed = world.query::<&DisplayedUnit>();
+        let mut shown: Vec<_> = displayed.iter(world).map(|unit| unit.id.0).collect();
+        shown.sort_unstable();
+        let count = world.resource::<Battle>().units().len() as u32;
+        assert_eq!(shown, (0..count).collect::<Vec<_>>());
     }
 
     #[test]

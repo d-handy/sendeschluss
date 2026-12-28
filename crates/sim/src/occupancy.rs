@@ -64,11 +64,34 @@ fn space(kind: UnitKind) -> u8 {
 /// Finds a place in the cell for the unit with this index, or `None` if other units are in the way.
 pub(crate) fn free_place(units: &[Unit], index: usize, cell: Cell) -> Option<Place> {
     let unit = &units[index];
-    let mut used = space(unit.kind);
+    let others = units.iter().enumerate().filter(|(i, _)| *i != index);
+    let others = others.map(|(_, other)| other);
+    // Soldiers keep their quarter if they can. They would weave otherwise.
+    find_place(others, unit.kind, unit.place.quarter, cell)
+}
+
+/// Finds a place in the cell for a unit that is not on the map yet, or `None` if other units are in the way.
+pub(crate) fn new_place(units: &[Unit], kind: UnitKind, cell: Cell) -> Option<Place> {
+    find_place(
+        units.iter(),
+        kind,
+        Place::at_start(kind, cell).quarter,
+        cell,
+    )
+}
+
+/// `quarter` is the one that the unit prefers, or `None` for vehicles.
+fn find_place<'a>(
+    others: impl Iterator<Item = &'a Unit>,
+    kind: UnitKind,
+    quarter: Option<u8>,
+    cell: Cell,
+) -> Option<Place> {
+    let mut used = space(kind);
     let mut is_taken = [false; SOLDIERS_PER_CELL as usize];
-    for (i, other) in units.iter().enumerate() {
+    for other in others {
         for place in other.places() {
-            if i == index || !are_close((unit.kind, cell), (other.kind, place.cell)) {
+            if !are_close((kind, cell), (other.kind, place.cell)) {
                 continue;
             }
             used = used.saturating_add(space(other.kind));
@@ -80,8 +103,7 @@ pub(crate) fn free_place(units: &[Unit], index: usize, cell: Cell) -> Option<Pla
     if used > SOLDIERS_PER_CELL {
         return None;
     }
-    // Soldiers keep their quarter if they can. They would weave otherwise.
-    let quarter = unit.place.quarter.map(|own| {
+    let quarter = quarter.map(|own| {
         let mut quarters = std::iter::once(own).chain(0..SOLDIERS_PER_CELL);
         quarters
             .find(|quarter| !is_taken[usize::from(*quarter)])

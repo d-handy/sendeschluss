@@ -1,5 +1,6 @@
 //! Building types, their size and the RON format of their values.
 
+use std::cmp::Reverse;
 use std::num::NonZeroU16;
 
 use fixed::types::I32F32;
@@ -7,8 +8,9 @@ use ron::error::SpannedError;
 use serde::Deserialize;
 
 use crate::map::{Cell, StartBuilding, cells_from};
-use crate::simulation::{Position, STEPS_PER_SECOND};
-use crate::units::Side;
+use crate::price::Price;
+use crate::simulation::Position;
+use crate::units::{Side, UnitKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub enum BuildingKind {
@@ -43,23 +45,15 @@ pub struct ConstructionValues {
 }
 
 impl ConstructionValues {
-    pub fn cost(&self) -> u32 {
-        self.cost.get().into()
-    }
-
-    pub fn steps(&self) -> u32 {
-        u32::from(self.seconds.get()) * STEPS_PER_SECOND
+    pub fn price(&self) -> Price {
+        Price {
+            cost: self.cost,
+            seconds: self.seconds,
+        }
     }
 
     pub fn needs(&self) -> BuildingKind {
         self.needs
-    }
-
-    /// Part of the cost that is due after this number of steps. It grows evenly.
-    pub(crate) fn paid_after(&self, steps: u32) -> u32 {
-        let paid = u64::from(self.cost()) * u64::from(steps) / u64::from(self.steps());
-        // Not more than the cost, because the construction ends after its last step.
-        paid as u32
     }
 }
 
@@ -169,6 +163,22 @@ impl Building {
         distance(cell.x, self.cell.x, width).max(distance(cell.y, self.cell.y, height))
     }
 
+    /// The cells beside the building in which a unit can come out, the best ones first. Units prefer the south, where
+    /// the player sees them best. Some cells can lie outside the map.
+    pub(crate) fn exits(&self, kind: UnitKind) -> Vec<Cell> {
+        // Vehicles keep one cell away from buildings.
+        let distance = if kind.is_vehicle() { 2 } else { 1 };
+        let (width, height) = self.kind.size();
+        let around = |start: u16, length| start.saturating_sub(distance)..start + length + distance;
+        let mut cells: Vec<_> = around(self.cell.y, height)
+            .flat_map(|y| around(self.cell.x, width).map(move |x| Cell { x, y }))
+            .filter(|cell| self.distance_to(*cell) == distance)
+            .collect();
+        let middle = self.cell.x + width / 2;
+        cells.sort_by_key(|cell| (Reverse(cell.y), cell.x.abs_diff(middle), cell.x));
+        cells
+    }
+
     /// The point on the edge of the building that is closest to a point outside.
     pub fn closest_point(&self, to: Position) -> Position {
         let (width, height) = self.kind.size();
@@ -180,6 +190,13 @@ impl Building {
             y: closest(to.y, self.cell.y, height),
         }
     }
+}
+
+/// Whether a building of this type stands on this side.
+pub(crate) fn has(side: Side, kind: BuildingKind, buildings: &[Building]) -> bool {
+    buildings
+        .iter()
+        .any(|building| building.side == side && building.kind == kind)
 }
 
 #[cfg(test)]
@@ -229,6 +246,27 @@ mod tests {
             ((0, 6), 3),
         ] {
             assert_eq!(building.distance_to(cell.into()), distance, "{cell:?}");
+        }
+    }
+
+    #[test]
+    fn units_come_out_in_the_south_first_and_in_the_north_last() {
+        let building = Building {
+            id: BuildingId(0),
+            side: Side::Blue,
+            kind: BuildingKind::Kaserne,
+            cell: Cell { x: 3, y: 4 },
+            health: 1,
+        };
+        // It covers the columns 3 to 7 and the rows 4 and 5.
+        for (kind, count, first, last) in [
+            (UnitKind::Wehrpflichtiger, 18, (5, 6), (8, 3)),
+            (UnitKind::Vielfrass, 26, (5, 7), (9, 2)),
+        ] {
+            let exits = building.exits(kind);
+            assert_eq!(exits.len(), count, "{kind:?}");
+            assert_eq!(exits[0], Cell::from(first), "{kind:?}");
+            assert_eq!(exits[count - 1], Cell::from(last), "{kind:?}");
         }
     }
 

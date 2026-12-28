@@ -1,25 +1,38 @@
 // Values of the unit types. A cell is 4 m wide, and a second has 20 steps.
+//
+// A side gets infantry from a Kaserne and vehicles from an Instandsetzungswerk. It pays the `cost` of a unit evenly
+// over the `seconds`.
 (
-    hamster: (speed_cells_per_minute: 60, health: 600, armour: Heavy, weapon: None),
+    hamster: (
+        price: (cost: 1000, seconds: 16),
+        speed_cells_per_minute: 60,
+        health: 600,
+        armour: Heavy,
+        weapon: None,
+    ),
     wehrpflichtiger: (
+        price: (cost: 100, seconds: 5),
         speed_cells_per_minute: 45,
         health: 60,
         armour: Infantry,
         weapon: Some((kind: Rifle, damage: 10, reload_steps: 12, range_metres: 20)),
     ),
     raketentrupp: (
+        price: (cost: 300, seconds: 8),
         speed_cells_per_minute: 36,
         health: 50,
         armour: Infantry,
         weapon: Some((kind: Rocket, damage: 60, reload_steps: 60, range_metres: 28)),
     ),
     spitzmaus: (
+        price: (cost: 500, seconds: 10),
         speed_cells_per_minute: 180,
         health: 160,
         armour: Light,
         weapon: Some((kind: MachineGun, damage: 10, reload_steps: 6, range_metres: 22)),
     ),
     vielfrass: (
+        price: (cost: 900, seconds: 18),
         speed_cells_per_minute: 75,
         health: 420,
         armour: Heavy,

@@ -1,6 +1,6 @@
 //! Construction of buildings: a side orders one, pays for it bit by bit and places it when it is ready.
 
-use crate::buildings::{Building, BuildingKind, BuildingRules};
+use crate::buildings::{Building, BuildingKind, BuildingRules, has};
 use crate::map::{Cell, Map, cells_from};
 use crate::occupancy::are_close;
 use crate::simulation::Unit;
@@ -70,13 +70,12 @@ impl ConstructionYard {
         let Some(values) = rules.values(current.kind).construction() else {
             return;
         };
-        let price = values.paid_after(current.steps + 1) - values.paid_after(current.steps);
-        if *credits < price || !has(side, BuildingKind::Kommandantur, buildings) {
+        if !has(side, BuildingKind::Kommandantur, buildings) {
             return;
         }
-        *credits -= price;
-        current.steps += 1;
-        if current.steps == values.steps() {
+        let price = values.price();
+        price.pay_step(&mut current.steps, credits);
+        if current.steps == price.steps() {
             self.ready.push(current.kind);
             self.current = None;
         }
@@ -99,10 +98,10 @@ impl ConstructionYard {
         };
         if let Some(place) = self.ready.iter().position(|ready| *ready == kind) {
             self.ready.remove(place);
-            return values.cost();
+            return values.price().cost();
         }
         let current = self.current.take_if(|current| current.kind == kind);
-        current.map_or(0, |current| values.paid_after(current.steps))
+        current.map_or(0, |current| values.price().paid_after(current.steps))
     }
 }
 
@@ -148,12 +147,6 @@ impl Site {
                 .any(|building| cells().any(|cell| gap_to(building, cell) <= rules.max_gap())),
         }
     }
-}
-
-fn has(side: Side, kind: BuildingKind, buildings: &[Building]) -> bool {
-    buildings
-        .iter()
-        .any(|building| building.side == side && building.kind == kind)
 }
 
 #[cfg(test)]
