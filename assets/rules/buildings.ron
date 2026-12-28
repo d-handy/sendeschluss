@@ -2,13 +2,17 @@
 //
 // A side constructs one building at a time and pays for it evenly over the `seconds`. It needs a Kommandantur and a
 // building of the type in `needs`.
+//
+// `power` is what a building supplies, or with a minus sign what it uses.
 (
     // Largest number of free cells between a new building and the closest one of its side.
     max_gap: 3,
+    // Speed of the production while the buildings of a side use more power than they supply.
+    shortage_speed_percent: 50,
     // Nobody can construct a second Kommandantur or replace a destroyed one.
-    kommandantur: (health: 3000, construction: None),
-    reaktor: (health: 1200, construction: Some((cost: 800, seconds: 15, needs: Kommandantur))),
-    raffinerie: (health: 1800, construction: Some((cost: 1500, seconds: 25, needs: Reaktor))),
-    kaserne: (health: 1500, construction: Some((cost: 600, seconds: 12, needs: Reaktor))),
-    instandsetzungswerk: (health: 2000, construction: Some((cost: 2000, seconds: 30, needs: Raffinerie))),
+    kommandantur: (health: 3000, power: 0, construction: None),
+    reaktor: (health: 1200, power: 100, construction: Some((cost: 800, seconds: 15, needs: Kommandantur))),
+    raffinerie: (health: 1800, power: -40, construction: Some((cost: 1500, seconds: 25, needs: Reaktor))),
+    kaserne: (health: 1500, power: -20, construction: Some((cost: 600, seconds: 12, needs: Reaktor))),
+    instandsetzungswerk: (health: 2000, power: -50, construction: Some((cost: 2000, seconds: 30, needs: Raffinerie))),
 )

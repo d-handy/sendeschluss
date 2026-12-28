@@ -177,11 +177,16 @@ mod tests {
         BuildingRules::from_ron(
             "(
                 max_gap: 3,
-                kommandantur: (health: 1, construction: None),
-                reaktor: (health: 1, construction: Some((cost: 10, seconds: 2, needs: Kommandantur))),
-                raffinerie: (health: 1, construction: Some((cost: 7, seconds: 1, needs: Reaktor))),
-                kaserne: (health: 1, construction: Some((cost: 7, seconds: 1, needs: Reaktor))),
-                instandsetzungswerk: (health: 1, construction: Some((cost: 7, seconds: 1, needs: Raffinerie))),
+                shortage_speed_percent: 50,
+                kommandantur: (health: 1, power: 0, construction: None),
+                reaktor: (health: 1, power: 0, construction: Some((cost: 10, seconds: 2, needs: Kommandantur))),
+                raffinerie: (health: 1, power: 0, construction: Some((cost: 7, seconds: 1, needs: Reaktor))),
+                kaserne: (health: 1, power: 0, construction: Some((cost: 7, seconds: 1, needs: Reaktor))),
+                instandsetzungswerk: (
+                    health: 1,
+                    power: 0,
+                    construction: Some((cost: 7, seconds: 1, needs: Raffinerie)),
+                ),
             )",
         )
         .unwrap()

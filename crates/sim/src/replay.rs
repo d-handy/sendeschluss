@@ -147,8 +147,9 @@ mod tests {
                 building,
                 cell,
             };
-            replay.record(400, place);
-            let checksums: Vec<_> = (0..500)
+            // The base starts with a shortage of power, so the Reaktor takes 600 steps.
+            replay.record(650, place);
+            let checksums: Vec<_> = (0..750)
                 .map(|step| {
                     simulation.advance(replay.commands_at(step));
                     simulation.checksum()
