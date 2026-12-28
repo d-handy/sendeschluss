@@ -119,6 +119,16 @@ impl Roads {
             .min_by(|a, b| a.from_centre.total_cmp(&b.from_centre))
     }
 
+    /// The kind of road whose surface covers this point.
+    pub fn kind_at(&self, point: Vec2) -> Option<RoadKind> {
+        [RoadKind::Motorway, RoadKind::Track]
+            .into_iter()
+            .find(|kind| {
+                let place = self.closest(*kind, point);
+                place.is_some_and(|place| place.from_centre < half_width(*kind))
+            })
+    }
+
     /// Whether the point is at least this far away from the surface of every road. The margin is at most [`ROADSIDE`].
     pub fn are_clear_of(&self, point: Vec2, margin: f32) -> bool {
         [RoadKind::Motorway, RoadKind::Track]

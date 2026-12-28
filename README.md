@@ -72,6 +72,7 @@ cargo run --release -p game -- leistungstest --measure
 |---|---|
 | Mouse, or arrow keys and Enter | Choose a menu entry |
 | Arrow keys, or mouse at the screen edge | Move the camera over the map |
+| Left click on the minimap, or drag | Move the camera to this place |
 | Left click, or drag a box | Select units, with Shift in addition to the others |
 | Ctrl and 1 to 9, then 1 to 9 | Store a group and select it again |
 | Right click | Send the selected units to a place, or attack an enemy unit or building. Hamsters harvest a field or unload at the refinery. |

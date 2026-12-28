@@ -6,7 +6,7 @@ mod ground_texture;
 mod mesh_builder;
 pub mod noise;
 mod props;
-mod roads;
+pub mod roads;
 mod woods;
 
 use bevy::prelude::*;

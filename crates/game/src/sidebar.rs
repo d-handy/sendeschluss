@@ -1,4 +1,4 @@
-//! The bar on the right of the battle: credits, power, and tiles to order buildings and units.
+//! The bar on the right of the battle: credits, the minimap, power, and tiles to order buildings and units.
 //!
 //! Sizes are pixels of the 1920 × 1080 design, like those of the main menu.
 
@@ -17,6 +17,7 @@ use crate::main_menu::{
     AMBER, BLUE, CHROME, DARK_CHROME, DISABLED_TEXT, GLASS, MUTED_TEXT, PHOSPHOR, RED, Screen,
     TEXT, text,
 };
+use crate::minimap::{Minimap, minimap};
 use crate::orders::ClickMode;
 use crate::pixel_view::ViewLayout;
 use crate::selection::CoversMap;
@@ -153,6 +154,7 @@ fn show_sidebar(
     assets: Res<AssetServer>,
     layout: Res<ViewLayout>,
     texts: Res<Texts>,
+    map: Res<Minimap>,
 ) {
     let fonts = Fonts {
         label: assets.load("fonts/BarlowCondensed-SemiBold.ttf"),
@@ -180,6 +182,7 @@ fn show_sidebar(
             children![
                 header(&fonts, &texts),
                 account(&fonts, &texts),
+                minimap(&map),
                 power(&fonts, &texts),
                 tabs(&fonts, &texts),
             ],
@@ -698,6 +701,8 @@ mod tests {
 
     use super::*;
     use crate::battle::{BattlePlugin, rules_of_the_game};
+    use crate::camera::CameraLimits;
+    use crate::minimap::MinimapPlugin;
     use crate::sounds::recording::{record_sounds, take_sounds};
     use crate::texts::german_texts;
 
@@ -739,13 +744,17 @@ mod tests {
             .init_asset::<Image>()
             .init_resource::<ViewLayout>()
             .init_resource::<ClickMode>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(CameraLimits::new(Vec2::splat(64.0)))
             .insert_resource(german_texts())
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 200,
             )))
             .init_state::<Screen>()
-            .add_plugins((BattlePlugin { map, rules }, SidebarPlugin));
+            .add_plugins((BattlePlugin { map, rules }, MinimapPlugin, SidebarPlugin));
         record_sounds(&mut app);
+        // The game starts with the menu, too. The minimap is painted meanwhile.
+        app.update();
         app.insert_resource(NextState::Pending(Screen::Battle));
         app.update();
         app

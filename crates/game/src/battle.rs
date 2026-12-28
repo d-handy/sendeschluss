@@ -64,6 +64,11 @@ impl Battle {
         }
     }
 
+    /// The map with its terrain. Buildings that the sides have placed do not change the terrain.
+    pub fn map(&self) -> &Map {
+        self.simulation.map()
+    }
+
     pub fn units(&self) -> &[Unit] {
         self.simulation.units()
     }

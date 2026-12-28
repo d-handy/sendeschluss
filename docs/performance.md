@@ -16,23 +16,24 @@ only 10 units, and no attack is planned.
 "Driving" begins when the first unit moves, "Combat" with the first shot. "Game systems" is the time per frame that the
 game needs on the processor without rendering. It contains the simulation steps, of which there are 20 per second.
 
-## Results of 27 December 2026
+## Results of 28 December 2026
 
 NVIDIA T1200 Laptop GPU (driver 620.73.04), Intel Core i7-11800H, 1920 × 1080, Ubuntu 26.04, Bevy 0.20.1. Times are in
 milliseconds. The game reaches the goal on `leistungstest`:
 
 | Section | Units at the end | Frames per second | Frame, median | Frame, 99 % within | Game systems, median | Step, median | Step, worst |
 |---|---|---|---|---|---|---|---|
-| Standing | 200 | 179 | 5.94 | 6.59 | 0.91 | 0.90 | 0.98 |
-| Driving | 200 | 179 | 6.08 | 6.95 | 1.00 | 0.94 | 1.81 |
-| Combat | 168 | 173 | 6.38 | 8.98 | 1.04 | 0.77 | 1.29 |
+| Standing | 200 | 239 | 4.08 | 6.01 | 1.27 | 0.48 | 0.65 |
+| Driving | 200 | 235 | 4.20 | 5.64 | 1.35 | 0.74 | 1.53 |
+| Combat | 168 | 225 | 4.37 | 5.54 | 1.42 | 0.59 | 1.16 |
 
-The slowest part is rendering: game systems take about 1 ms of a frame. The slowest simulation step took 1.8 ms of the
-50 ms that are available.
+The slowest part is rendering: game systems take up to 1.4 ms of a frame. The slowest simulation step took 1.5 ms of the
+50 ms that are available. The build bar and the minimap were visible. The map has no base, so nobody constructed or
+placed buildings.
 
 ## Shared materials
 
-The first measurement on the same day missed the goal:
+The first measurement on 27 December 2026 missed the goal:
 
 | Map | Section | Units at the end | Frames per second | Frame, median | Frame, 99 % within | Game systems, median | Step, median | Step, worst |
 |---|---|---|---|---|---|---|---|---|

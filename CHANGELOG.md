@@ -104,6 +104,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - While the player places a building, colours show all cells on which it can stand and which ones under the cursor are
   blocked. No cell of it can be more than five free cells away from the base. After a click on a blocked site, Kniffka
   rejects it (#30).
+- A minimap in the bar shows the terrain, the Flimmer, all buildings and units, and a frame around the visible part of
+  the map. A left click moves the camera there, and it follows the mouse as long as the button is held (#31).
 - Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed
