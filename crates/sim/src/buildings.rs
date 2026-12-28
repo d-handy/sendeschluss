@@ -112,7 +112,7 @@ impl BuildingRules {
         self.max_gap.get()
     }
 
-    pub(crate) fn shortage_speed_percent(&self) -> u16 {
+    pub fn shortage_speed_percent(&self) -> u16 {
         self.shortage_speed_percent.get()
     }
 

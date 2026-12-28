@@ -1,4 +1,3 @@
-mod account;
 mod animation;
 mod announcer;
 mod battle;
@@ -17,7 +16,9 @@ mod outline;
 mod overlay;
 mod palette;
 mod pixel_view;
+mod rally_point;
 mod selection;
+mod sidebar;
 mod sounds;
 mod terrain;
 mod texts;
@@ -37,7 +38,6 @@ use sim::map::Map;
 use sim::rules::Rules;
 use sim::units::UnitRules;
 
-use crate::account::AccountPlugin;
 use crate::animation::AnimationPlugin;
 use crate::announcer::AnnouncerPlugin;
 use crate::battle::{BattlePlugin, PLAYER};
@@ -55,7 +55,9 @@ use crate::orders::OrdersPlugin;
 use crate::outline::OutlinePlugin;
 use crate::overlay::OverlayPlugin;
 use crate::pixel_view::PixelViewPlugin;
+use crate::rally_point::RallyPointPlugin;
 use crate::selection::SelectionPlugin;
+use crate::sidebar::SidebarPlugin;
 use crate::sounds::SoundsPlugin;
 use crate::terrain::TerrainPlugin;
 use crate::texts::Texts;
@@ -143,7 +145,8 @@ fn main() -> AppExit {
         HealthBarsPlugin,
         OverlayPlugin,
         AnnouncerPlugin,
-        AccountPlugin,
+        SidebarPlugin,
+        RallyPointPlugin,
         MainMenuPlugin,
         VolumePlugin,
         SoundsPlugin,

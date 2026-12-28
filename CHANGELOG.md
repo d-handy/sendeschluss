@@ -97,6 +97,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `assets/rules/units.ron` (#28).
 - New units appear on a free cell beside their building and drive to its rally point if there is one. If there is no
   room, they wait. A new Raffinerie comes with a Hamster (#28).
+- A bar on the right shows the credits and the power of the player, with tabs for buildings, infantry and vehicles. A left
+  click on a tile orders, and a right click cancels. The tiles show the price, the progress and why the work rests (#29).
+- After a click on the tile of a finished building, a left click on the map places it. The button "Sammelpunkt" sets the
+  rally point of the open tab in the same way, and a flag marks it. Escape and a right click on the map end both (#29).
 - Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed
