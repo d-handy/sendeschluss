@@ -110,7 +110,7 @@ fn filled_pixels(share: f32, width: f32) -> f32 {
 }
 
 /// The colours of `docs/design/interface.md`.
-fn colour_of(share: f32) -> Color {
+pub fn colour_of(share: f32) -> Color {
     if share > 0.5 {
         PHOSPHOR
     } else if share >= 0.25 {

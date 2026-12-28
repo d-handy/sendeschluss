@@ -67,6 +67,17 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Number of the control group that consists of exactly the selected units.
+    pub fn group(&self) -> Option<usize> {
+        let is_selected = |group: &Vec<UnitId>| {
+            !group.is_empty()
+                && group.len() == self.units.len()
+                && group.iter().all(|unit| self.units.contains(unit))
+        };
+        let index = self.groups.iter().position(is_selected)?;
+        Some(index + 1)
+    }
+
     /// Selects the unit under a click. With `extends`, the click adds the unit or removes it.
     fn click(&mut self, hit: Option<UnitId>, extends: bool) {
         if !extends {
@@ -517,6 +528,10 @@ mod tests {
         assert_eq!(press(&mut app, &[KeyCode::Digit9]), [NEAR]);
         // A key without a group changes nothing.
         assert_eq!(press(&mut app, &[KeyCode::Digit1]), [NEAR]);
+        let group = |app: &App| app.world().resource::<Selection>().group();
+        assert_eq!(group(&app), Some(9));
+        click(&mut app, over(FAR));
+        assert_eq!(group(&app), None);
     }
     #[test]
     fn destroyed_units_leave_the_selection_and_the_groups() {

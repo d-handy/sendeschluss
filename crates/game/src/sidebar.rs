@@ -686,14 +686,35 @@ fn with_dots(credits: u32) -> String {
     amount
 }
 
+/// Presses a mouse button on this node of the interface.
+#[cfg(test)]
+pub fn press_node(app: &mut App, entity: Entity, button: PointerButton) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::{Location, PointerId};
+
+    let location = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, location),
+        button,
+        hit: HitData::new(entity, 0.0, None, None),
+        count: 1,
+    });
+    app.world_mut().flush();
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::backend::HitData;
-    use bevy::picking::pointer::{Location, PointerId};
     use bevy::state::app::StatesPlugin;
     use bevy::time::TimeUpdateStrategy;
     use sim::map::Map;
@@ -780,29 +801,11 @@ mod tests {
         status.clone()
     }
 
-    fn press(app: &mut App, entity: Entity, button: PointerButton) {
-        let location = Location {
-            target: NormalizedRenderTarget::None {
-                width: 1,
-                height: 1,
-            },
-            position: Vec2::ZERO,
-        };
-        app.world_mut().trigger(PointerPress {
-            entity,
-            pointer: Pointer::new(PointerId::Mouse, location),
-            button,
-            hit: HitData::new(entity, 0.0, None, None),
-            count: 1,
-        });
-        app.world_mut().flush();
-    }
-
     fn press_product(app: &mut App, product: Product, button: PointerButton) {
         let mut tiles = app.world_mut().query::<(Entity, &Tile)>();
         let mut tiles = tiles.iter(app.world());
         let (tile, _) = tiles.find(|(_, tile)| tile.0 == product).unwrap();
-        press(app, tile, button);
+        press_node(app, tile, button);
     }
 
     #[test]
@@ -910,7 +913,7 @@ mod tests {
                 .query_filtered::<(Entity, &Node), With<RallyButton>>();
             let (button, node) = buttons.single(app.world()).unwrap();
             assert_eq!(node.display != Display::None, building.is_some(), "{tab:?}");
-            press(&mut app, button, PointerButton::Primary);
+            press_node(&mut app, button, PointerButton::Primary);
             let expected = building.map_or(ClickMode::Select, ClickMode::SetRallyPoint);
             assert_eq!(*app.world().resource::<ClickMode>(), expected, "{tab:?}");
         }
@@ -959,7 +962,7 @@ mod tests {
             let mut tabs = app.world_mut().query::<(Entity, &Tab)>();
             let mut tabs = tabs.iter(app.world());
             let (entity, _) = tabs.find(|(_, shown)| **shown == tab).unwrap();
-            press(&mut app, entity, PointerButton::Primary);
+            press_node(&mut app, entity, PointerButton::Primary);
             app.update();
             assert_eq!(visible(&mut app), products, "{tab:?}");
         }

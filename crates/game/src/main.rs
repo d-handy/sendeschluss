@@ -20,6 +20,7 @@ mod pixel_view;
 mod placement;
 mod rally_point;
 mod selection;
+mod selection_panel;
 mod sidebar;
 mod sounds;
 mod terrain;
@@ -61,6 +62,7 @@ use crate::pixel_view::PixelViewPlugin;
 use crate::placement::PlacementPlugin;
 use crate::rally_point::RallyPointPlugin;
 use crate::selection::SelectionPlugin;
+use crate::selection_panel::SelectionPanelPlugin;
 use crate::sidebar::SidebarPlugin;
 use crate::sounds::SoundsPlugin;
 use crate::terrain::TerrainPlugin;
@@ -145,6 +147,7 @@ fn main() -> AppExit {
     // Bevy accepts at most 15 plugins at once.
     .add_plugins((
         SelectionPlugin,
+        SelectionPanelPlugin,
         OrdersPlugin,
         HealthBarsPlugin,
         OverlayPlugin,
