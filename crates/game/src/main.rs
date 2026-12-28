@@ -10,6 +10,7 @@ mod health_bars;
 mod lighting;
 mod main_menu;
 mod measurement;
+mod minimap;
 mod music;
 mod orders;
 mod outline;
@@ -51,6 +52,7 @@ use crate::health_bars::HealthBarsPlugin;
 use crate::lighting::LightingPlugin;
 use crate::main_menu::MainMenuPlugin;
 use crate::measurement::MeasurementPlugin;
+use crate::minimap::MinimapPlugin;
 use crate::music::MusicPlugin;
 use crate::orders::OrdersPlugin;
 use crate::outline::OutlinePlugin;
@@ -148,6 +150,7 @@ fn main() -> AppExit {
         OverlayPlugin,
         AnnouncerPlugin,
         SidebarPlugin,
+        MinimapPlugin,
         RallyPointPlugin,
         PlacementPlugin,
         MainMenuPlugin,

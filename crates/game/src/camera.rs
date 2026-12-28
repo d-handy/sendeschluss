@@ -78,6 +78,23 @@ impl WorldCamera {
         self.centre_pixel() - IVec2::new(VIEW_WIDTH as i32, VIEW_HEIGHT as i32) / 2
     }
 
+    /// The part of the map that the sidebar does not cover, in cells. It can reach beyond the map.
+    pub fn visible_area(&self) -> Rect {
+        let corner = self.corner_pixel().as_vec2();
+        let size = Vec2::new(VIEW_WIDTH as f32 - HUD_RIGHT, VIEW_HEIGHT as f32);
+        Rect::from_corners(
+            corner / pixels_per_cell(),
+            (corner + size) / pixels_per_cell(),
+        )
+    }
+
+    /// Moves this point of the map, which is in cells, to the middle of [`Self::visible_area`], as far as the limits
+    /// allow it.
+    pub fn show(&mut self, point: Vec2, limits: &CameraLimits) {
+        let beside_the_middle = Vec2::new(HUD_RIGHT / 2.0, 0.0);
+        self.centre = limits.clamp(point * pixels_per_cell() + beside_the_middle);
+    }
+
     pub fn transform(&self) -> Transform {
         let focus = self.centre_pixel().as_vec2() / pixels_per_cell();
         let focus = Vec3::new(focus.x, 0.0, focus.y);
@@ -97,7 +114,7 @@ pub fn pixels_per_cell() -> Vec2 {
 pub struct CameraLimits(Rect);
 
 impl CameraLimits {
-    fn new(map_size: Vec2) -> Self {
+    pub fn new(map_size: Vec2) -> Self {
         let half_view = Vec2::new(VIEW_WIDTH as f32, VIEW_HEIGHT as f32) / 2.0;
         let min = half_view - Vec2::new(0.0, HUD_TOP);
         let max = map_size * pixels_per_cell() - half_view + Vec2::new(HUD_RIGHT, HUD_BOTTOM);
@@ -224,6 +241,38 @@ mod tests {
                 "cell {cell} is at {position}, expected {expected}"
             );
         }
+    }
+
+    #[test]
+    fn visible_area_ends_at_the_sidebar() {
+        let camera = WorldCamera::at_start();
+        let area = camera.visible_area();
+        for (cell, expected) in [
+            (area.min, Vec2::ZERO),
+            (
+                area.max,
+                Vec2::new(VIEW_WIDTH as f32 - HUD_RIGHT, VIEW_HEIGHT as f32),
+            ),
+        ] {
+            let position = on_screen(&camera, cell);
+            assert!(
+                position.distance(expected) < 0.01,
+                "{cell} is at {position}"
+            );
+        }
+    }
+
+    #[test]
+    fn shows_a_point_in_the_middle_beside_the_sidebar() {
+        let limits = CameraLimits::new(MAP_SIZE);
+        let mut camera = WorldCamera::at_start();
+        let point = Vec2::new(64.3, 80.2);
+        camera.show(point, &limits);
+        let middle = camera.visible_area().center();
+        assert!(middle.distance(point) < 0.05, "{middle}");
+
+        camera.show(Vec2::ZERO, &limits);
+        assert_eq!(camera.centre, limits.0.min);
     }
 
     #[test]
