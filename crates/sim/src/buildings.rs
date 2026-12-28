@@ -7,7 +7,7 @@ use ron::error::SpannedError;
 use serde::Deserialize;
 
 use crate::map::{Cell, StartBuilding, cells_from};
-use crate::simulation::Position;
+use crate::simulation::{Position, STEPS_PER_SECOND};
 use crate::units::Side;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -33,8 +33,42 @@ impl BuildingKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ConstructionValues {
+    /// In credits
+    cost: NonZeroU16,
+    /// Time from the order until the building is ready, if the credits last.
+    seconds: NonZeroU16,
+    /// The side needs a building of this type, and always a Kommandantur.
+    needs: BuildingKind,
+}
+
+impl ConstructionValues {
+    pub fn cost(&self) -> u32 {
+        self.cost.get().into()
+    }
+
+    pub fn steps(&self) -> u32 {
+        u32::from(self.seconds.get()) * STEPS_PER_SECOND
+    }
+
+    pub fn needs(&self) -> BuildingKind {
+        self.needs
+    }
+
+    /// Part of the cost that is due after this number of steps. It grows evenly.
+    pub(crate) fn paid_after(&self, steps: u32) -> u32 {
+        let paid = u64::from(self.cost()) * u64::from(steps) / u64::from(self.steps());
+        // Not more than the cost, because the construction ends after its last step.
+        paid as u32
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BuildingValues {
     health: NonZeroU16,
+    /// `None` if nobody can construct the building.
+    construction: Option<ConstructionValues>,
 }
 
 impl BuildingValues {
@@ -42,12 +76,18 @@ impl BuildingValues {
     pub fn health(&self) -> u32 {
         self.health.get().into()
     }
+
+    pub fn construction(&self) -> Option<&ConstructionValues> {
+        self.construction.as_ref()
+    }
 }
 
 /// The values of every building type. One field per type, so a file that lacks a type does not load.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildingRules {
+    /// Largest number of free cells between a new building and the closest one of its side.
+    max_gap: NonZeroU16,
     kommandantur: BuildingValues,
     reaktor: BuildingValues,
     raffinerie: BuildingValues,
@@ -63,6 +103,10 @@ impl BuildingRules {
     /// Returns the position of the mistake if the text is not valid RON, a type is missing or unknown, or a value is 0.
     pub fn from_ron(text: &str) -> Result<Self, SpannedError> {
         ron::from_str(text)
+    }
+
+    pub(crate) fn max_gap(&self) -> u16 {
+        self.max_gap.get()
     }
 
     pub fn values(&self, kind: BuildingKind) -> &BuildingValues {
@@ -130,11 +174,12 @@ mod tests {
     use super::*;
 
     const RULES: &str = "(
-        kommandantur: (health: 1),
-        reaktor: (health: 2),
-        raffinerie: (health: 3),
-        kaserne: (health: 4),
-        instandsetzungswerk: (health: 5),
+        max_gap: 3,
+        kommandantur: (health: 1, construction: None),
+        reaktor: (health: 2, construction: Some((cost: 9, seconds: 3, needs: Kommandantur))),
+        raffinerie: (health: 3, construction: None),
+        kaserne: (health: 4, construction: None),
+        instandsetzungswerk: (health: 5, construction: None),
     )";
 
     #[test]
@@ -175,13 +220,16 @@ mod tests {
 
     #[test]
     fn rejects_missing_types_unknown_types_and_zeros() {
-        let reaktor = "reaktor: (health: 2),";
-        for (replacement, expected) in [
-            ("", "reaktor"),
-            ("reaktor: (health: 0),", "zero"),
-            ("reaktor: (health: 2), bunker: (health: 1),", "bunker"),
+        for (part, replacement, expected) in [
+            ("kaserne: (health: 4, construction: None),", "", "kaserne"),
+            ("max_gap: 3", "max_gap: 0", "zero"),
+            ("health: 2", "health: 0", "zero"),
+            ("cost: 9", "cost: 0", "zero"),
+            ("seconds: 3", "seconds: 0", "zero"),
+            ("needs: Kommandantur", "needs: Bunker", "Bunker"),
+            ("kaserne:", "bunker: (health: 1), kaserne:", "bunker"),
         ] {
-            let error = BuildingRules::from_ron(&RULES.replace(reaktor, replacement)).unwrap_err();
+            let error = BuildingRules::from_ron(&RULES.replace(part, replacement)).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
     }

@@ -84,6 +84,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (#63).
 - All visible texts come from the language file `assets/texts/de.ron`. If one is missing or unknown, the game names it and
   does not start (#25).
+- `sim` constructs buildings by command. A side needs a Kommandantur, constructs one building at a time and pays for it
+  bit by bit. Without credits, the work rests. The costs, times and required buildings are in
+  `assets/rules/buildings.ron` (#26).
+- Sides place finished buildings by command, on free ground with at most three free cells to another own building. At
+  least one cell between buildings stays free. Units whose way is blocked by a new building search for another one, and
+  `game` shows the building (#26).
+- Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed
 

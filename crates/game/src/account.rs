@@ -135,17 +135,18 @@ mod tests {
 
         app.insert_resource(NextState::Pending(Screen::Battle));
         app.update();
-        assert_eq!(shown(&mut app), ["0 DM"]);
+        assert_eq!(shown(&mut app), ["5.000 DM"]);
 
         // The Hamsters harvest and unload without an order. This takes less than two minutes.
         let credits = |app: &App| app.world().resource::<Battle>().credits(PLAYER);
+        let start = credits(&app);
         for _ in 0..600 {
-            if credits(&app) > 0 {
+            if credits(&app) > start {
                 break;
             }
             app.update();
         }
-        assert!(credits(&app) > 0);
+        assert!(credits(&app) > start);
         let expected = with_dots(credits(&app)) + " DM";
         assert_eq!(shown(&mut app), [expected]);
 

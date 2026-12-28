@@ -8,12 +8,13 @@ use crate::angle::Angle;
 use crate::buildings::{Building, BuildingId, BuildingKind};
 use crate::checksum::checksum;
 use crate::combat::{fight, follow_orders};
+use crate::construction::{ConstructionYard, Site};
 use crate::flimmer::{FlimmerCell, grow};
 use crate::group;
 use crate::harvest::{find_dock, find_field, harvest};
-use crate::map::{Cell, Map, StartUnit, Terrain};
+use crate::map::{Cell, Map, StartBuilding, StartUnit, Terrain};
 use crate::occupancy::{Obstacles, Place, are_close, free_place};
-use crate::path::find_path;
+use crate::path::{find_path, is_path_open};
 use crate::random::Random;
 use crate::rules::Rules;
 use crate::units::{Side, UnitKind, UnitRules, WeaponKind};
@@ -392,6 +393,23 @@ pub enum Command {
     Stop {
         unit: UnitId,
     },
+    /// The side begins to construct this building, if it can.
+    Construct {
+        side: Side,
+        building: BuildingKind,
+    },
+    /// The side places a building that is ready, if the [`Site`] is valid.
+    Place {
+        side: Side,
+        building: BuildingKind,
+        /// The north-western cell.
+        cell: Cell,
+    },
+    /// The side gives up this building before it is placed, and gets back what it has paid.
+    CancelConstruction {
+        side: Side,
+        building: BuildingKind,
+    },
 }
 
 /// A shot that has hit its target.
@@ -409,10 +427,14 @@ struct State {
     random: Random,
     units: Vec<Unit>,
     buildings: Vec<Building>,
+    /// Number of the next new building. Numbers of destroyed buildings are not used again.
+    next_building: BuildingId,
     /// The cells of all fields, row by row.
     flimmer: Vec<FlimmerCell>,
     /// Credits of each [`Side`].
     credits: [u32; 2],
+    /// Construction yard of each [`Side`].
+    construction_yards: [ConstructionYard; 2],
     /// Units that need a path, in the order in which they asked for it.
     path_requests: VecDeque<UnitId>,
 }
@@ -434,10 +456,12 @@ impl Simulation {
             .zip(map.start_units())
             .map(|(id, start)| Unit::new(UnitId(id), start, &rules.units))
             .collect();
-        let buildings = (0..)
+        let buildings: Vec<_> = (0..)
             .zip(map.buildings())
             .map(|(id, start)| Building::new(BuildingId(id), start, &rules.buildings))
             .collect();
+        // The buildings fit on a map, so the number does not overflow.
+        let next_building = BuildingId(buildings.len() as u32);
         let flimmer = map
             .cells_row_by_row()
             .filter(|cell| map.terrain(cell.x.into(), cell.y.into()) == Some(Terrain::Flimmer))
@@ -446,6 +470,7 @@ impl Simulation {
                 amount: rules.flimmer.amount_per_cell(),
             })
             .collect();
+        let credits = [map.start_credits(); 2];
         Self {
             map,
             rules,
@@ -454,8 +479,10 @@ impl Simulation {
                 random: Random::new(seed),
                 units,
                 buildings,
+                next_building,
                 flimmer,
-                credits: [0; 2],
+                credits,
+                construction_yards: Default::default(),
                 path_requests: VecDeque::new(),
             },
             shots: Vec::new(),
@@ -482,6 +509,7 @@ impl Simulation {
             &mut self.state.credits,
             &mut self.state.path_requests,
         );
+        self.construct();
         set_paces(&mut self.state.units, &self.rules.units);
         self.search_paths();
         for index in 0..self.state.units.len() {
@@ -516,6 +544,50 @@ impl Simulation {
             self.state.step,
             &self.rules.flimmer,
         );
+    }
+
+    fn construct(&mut self) {
+        for side in [Side::Blue, Side::Red] {
+            self.state.construction_yards[side as usize].advance(
+                side,
+                &self.state.buildings,
+                &self.rules.buildings,
+                &mut self.state.credits[side as usize],
+            );
+        }
+    }
+
+    /// Places a building that is ready. Units whose way leads through it search for another one.
+    fn place(&mut self, side: Side, building: BuildingKind, cell: Cell) {
+        let yard = &self.state.construction_yards[side as usize];
+        if !yard.can_place(building, side, &self.state.buildings)
+            || !self.site(side, building, cell).is_valid()
+        {
+            return;
+        }
+        self.state.construction_yards[side as usize].release(building);
+        let id = self.state.next_building;
+        self.state.next_building = BuildingId(id.0 + 1);
+        let start = StartBuilding {
+            side,
+            building,
+            cell,
+        };
+        let building = Building::new(id, &start, &self.rules.buildings);
+        self.map.occupy(building.cells());
+        self.state.buildings.push(building);
+
+        for unit in &mut self.state.units {
+            let from = unit.next.unwrap_or(unit.place).cell;
+            let is_open = is_path_open(&self.map, unit.kind, from, unit.path.iter().copied());
+            if let Some(goal) = unit.goal
+                && !is_open
+            {
+                // The search can take several steps, and until then the unit must not go on.
+                unit.path.clear();
+                unit.head_for(goal, &mut self.state.path_requests);
+            }
+        }
     }
 
     /// Removes destroyed buildings and lets units drive through their cells.
@@ -664,6 +736,21 @@ impl Simulation {
                     unit.stop();
                 }
             }
+            Command::Construct { side, building } => {
+                let rules = &self.rules.buildings;
+                let yard = &mut self.state.construction_yards[side as usize];
+                yard.begin(building, side, &self.state.buildings, rules);
+            }
+            Command::Place {
+                side,
+                building,
+                cell,
+            } => self.place(side, building, cell),
+            Command::CancelConstruction { side, building } => {
+                let yard = &mut self.state.construction_yards[side as usize];
+                let refund = yard.cancel(building, &self.rules.buildings);
+                self.state.credits[side as usize] += refund;
+            }
         }
     }
 
@@ -715,9 +802,24 @@ impl Simulation {
         &self.state.flimmer
     }
 
-    /// Credits that this side has earned.
     pub fn credits(&self, side: Side) -> u32 {
         self.state.credits[side as usize]
+    }
+
+    /// Buildings that this side has ordered and not placed yet.
+    pub fn construction_yard(&self, side: Side) -> &ConstructionYard {
+        &self.state.construction_yards[side as usize]
+    }
+
+    /// Checks whether this side could place a building with this north-western cell. It need not be ready.
+    pub fn site(&self, side: Side, building: BuildingKind, cell: Cell) -> Site {
+        Site::check(
+            (side, building, cell),
+            &self.map,
+            &self.state.units,
+            &self.state.buildings,
+            &self.rules.buildings,
+        )
     }
 
     /// Shots of the last step. Units and buildings that they have destroyed no longer exist.
@@ -1085,6 +1187,139 @@ mod tests {
             );
         }
         assert!(simulation.group_attack_move(&[], START).is_empty());
+    }
+
+    const PLACE_REAKTOR: Command = Command::Place {
+        side: Side::Blue,
+        building: BuildingKind::Reaktor,
+        cell: Cell { x: 8, y: 9 },
+    };
+
+    fn construct_reaktor(simulation: &mut Simulation) {
+        let (side, building) = (Side::Blue, BuildingKind::Reaktor);
+        simulation.advance(&[Command::Construct { side, building }]);
+        while simulation.construction_yard(side).ready().is_empty() {
+            assert!(simulation.construction_yard(side).current().is_some());
+            simulation.advance(&[]);
+        }
+    }
+
+    /// A blue base with a Reaktor that is ready. [`PLACE_REAKTOR`] puts it on the cells (8, 9) to (10, 11).
+    fn with_a_ready_reaktor(units: &[(UnitKind, (u16, u16))]) -> Simulation {
+        let units: String = units
+            .iter()
+            .map(|(kind, cell)| format!("(side: Blue, unit: {kind:?}, cell: {cell:?}),"))
+            .collect();
+        let map = Map::from_ron(&format!(
+            "(
+                terrain: {:?},
+                credits: 5000,
+                units: [{units}],
+                buildings: [(side: Blue, building: Kommandantur, cell: (2, 9))],
+            )",
+            ["...................."; 21]
+        ))
+        .unwrap();
+        let mut simulation = Simulation::new(map, rules_of_the_game(), 1);
+        construct_reaktor(&mut simulation);
+        simulation
+    }
+
+    #[test]
+    fn placed_building_is_undamaged_and_leaves_the_yard() {
+        let mut simulation = with_a_ready_reaktor(&[]);
+        let too_far = Command::Place {
+            side: Side::Blue,
+            building: BuildingKind::Reaktor,
+            cell: Cell { x: 15, y: 9 },
+        };
+        simulation.advance(&[too_far]);
+        assert_eq!(simulation.buildings().len(), 1);
+
+        simulation.advance(&[PLACE_REAKTOR, PLACE_REAKTOR]);
+        let (side, kind) = (Side::Blue, BuildingKind::Reaktor);
+        let expected = Building {
+            id: BuildingId(1),
+            side,
+            kind,
+            cell: Cell { x: 8, y: 9 },
+            health: simulation.rules().buildings.values(kind).health(),
+        };
+        assert_eq!(simulation.buildings()[1..], [expected]);
+        assert!(simulation.construction_yard(side).ready().is_empty());
+        assert!(!simulation.map().is_passable(Cell { x: 10, y: 11 }));
+    }
+
+    #[test]
+    fn numbers_of_destroyed_buildings_are_not_used_again() {
+        let mut simulation = with_a_ready_reaktor(&[]);
+        simulation.advance(&[PLACE_REAKTOR]);
+        simulation.state.buildings[1].health = 0;
+        simulation.advance(&[]);
+        assert_eq!(simulation.buildings().len(), 1);
+
+        construct_reaktor(&mut simulation);
+        simulation.advance(&[PLACE_REAKTOR]);
+        assert_eq!(simulation.buildings()[1].id, BuildingId(2));
+    }
+
+    /// Fails if a unit stands on a cell that is closed to it, or if its path leads there.
+    fn assert_open_paths(simulation: &Simulation) {
+        for unit in simulation.units() {
+            let from = unit.next.unwrap_or(unit.place).cell;
+            let is_open = simulation.map.is_open_to(unit.kind, from)
+                && is_path_open(&simulation.map, unit.kind, from, unit.path.iter().copied());
+            assert!(is_open, "step {}: {:?}", simulation.step(), unit.id);
+        }
+    }
+
+    #[test]
+    fn units_drive_around_a_building_that_is_placed_on_their_way() {
+        for (kind, distance) in [(UnitKind::Wehrpflichtiger, 1), (UnitKind::Vielfrass, 2)] {
+            for (steps, goal) in [(1, (9, 17)), (40, (9, 17)), (40, (9, 10))] {
+                let mut simulation = with_a_ready_reaktor(&[(kind, (9, 3))]);
+                simulation.advance(&[order(0, goal)]);
+                for _ in 1..steps {
+                    simulation.advance(&[]);
+                }
+                simulation.advance(&[PLACE_REAKTOR]);
+                assert_eq!(simulation.buildings().len(), 2, "{kind:?}");
+                for _ in 0..1000 {
+                    assert_open_paths(&simulation);
+                    simulation.advance(&[]);
+                }
+
+                let unit = &simulation.units()[0];
+                assert!(!unit.is_moving(), "{kind:?}");
+                let cell = unit.position.cell();
+                if goal == (9, 17) {
+                    assert_eq!(cell, Cell::from(goal), "{kind:?}");
+                } else {
+                    // The goal is under the building now.
+                    let reaktor = &simulation.buildings()[1];
+                    assert_eq!(reaktor.distance_to(cell), distance, "{kind:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn units_wait_for_a_new_path_if_a_building_blocks_many_of_them() {
+        let starts: Vec<_> = (1..=4)
+            .flat_map(|y| (8..=10).map(move |x| (UnitKind::Wehrpflichtiger, (x, y))))
+            .collect();
+        assert!(starts.len() > PATH_SEARCHES_PER_STEP);
+        let mut simulation = with_a_ready_reaktor(&starts);
+        let goals: Vec<_> = starts.iter().map(|(_, (x, y))| (*x, y + 14)).collect();
+        let orders: Vec<_> = (0..).zip(&goals).map(|(i, goal)| order(i, *goal)).collect();
+        simulation.advance(&orders);
+        simulation.advance(&[]);
+        simulation.advance(&[PLACE_REAKTOR]);
+        assert_eq!(simulation.buildings().len(), 2);
+        assert!(simulation.units().iter().any(|unit| unit.awaits_path));
+        assert_open_paths(&simulation);
+
+        assert_eq!(cells_after(&mut simulation, &[], 2000), goals);
     }
 
     fn simulation_with(rows: &[&str], units: &[(UnitKind, (u16, u16))]) -> Simulation {

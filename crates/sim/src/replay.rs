@@ -32,10 +32,12 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buildings::BuildingKind;
     use crate::map::{Cell, Map};
     use crate::random::Random;
     use crate::rules::rules_of_the_game;
     use crate::simulation::{Simulation, Target, UnitId};
+    use crate::units::Side;
 
     const MANOEVER: &str = include_str!("../../../assets/maps/manoever.ron");
     const TRAINING_GROUND: &str = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
@@ -128,6 +130,34 @@ mod tests {
             checksums
         };
         assert_eq!(fight(), fight());
+    }
+
+    #[test]
+    fn same_construction_gives_the_same_checksum_after_every_step() {
+        let construct = || {
+            let map = Map::from_ron(TRAINING_GROUND).unwrap();
+            let mut simulation = Simulation::new(map, rules_of_the_game(), 1990);
+            let count = simulation.buildings().len();
+            let (side, building) = (Side::Blue, BuildingKind::Reaktor);
+            let mut replay = Replay::new(1990);
+            replay.record(0, Command::Construct { side, building });
+            let cell = Cell { x: 33, y: 25 };
+            let place = Command::Place {
+                side,
+                building,
+                cell,
+            };
+            replay.record(400, place);
+            let checksums: Vec<_> = (0..500)
+                .map(|step| {
+                    simulation.advance(replay.commands_at(step));
+                    simulation.checksum()
+                })
+                .collect();
+            assert_eq!(simulation.buildings().len(), count + 1);
+            checksums
+        };
+        assert_eq!(construct(), construct());
     }
 
     #[test]

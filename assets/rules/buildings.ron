@@ -1,8 +1,14 @@
 // Values of the building types. All of them have the armour `building` of the damage table in `units.ron`.
+//
+// A side constructs one building at a time and pays for it evenly over the `seconds`. It needs a Kommandantur and a
+// building of the type in `needs`.
 (
-    kommandantur: (health: 3000),
-    reaktor: (health: 1200),
-    raffinerie: (health: 1800),
-    kaserne: (health: 1500),
-    instandsetzungswerk: (health: 2000),
+    // Largest number of free cells between a new building and the closest one of its side.
+    max_gap: 3,
+    // Nobody can construct a second Kommandantur or replace a destroyed one.
+    kommandantur: (health: 3000, construction: None),
+    reaktor: (health: 1200, construction: Some((cost: 800, seconds: 15, needs: Kommandantur))),
+    raffinerie: (health: 1800, construction: Some((cost: 1500, seconds: 25, needs: Reaktor))),
+    kaserne: (health: 1500, construction: Some((cost: 600, seconds: 12, needs: Reaktor))),
+    instandsetzungswerk: (health: 2000, construction: Some((cost: 2000, seconds: 30, needs: Raffinerie))),
 )

@@ -184,6 +184,7 @@ pub struct Map {
     start_units: Vec<StartUnit>,
     attacks: Vec<Attack>,
     roads: Vec<Road>,
+    start_credits: u32,
 }
 
 impl Map {
@@ -235,6 +236,7 @@ impl Map {
             start_units: file.units,
             attacks: file.attacks,
             roads: file.roads,
+            start_credits: file.credits,
         };
         map.place_props()?;
         map.place_buildings()?;
@@ -268,14 +270,25 @@ impl Map {
     /// Returns `false` if one of the cells is not free ground.
     fn close(&mut self, cells: impl Iterator<Item = Cell>) -> bool {
         for cell in cells {
-            let (x, y) = (cell.x.into(), cell.y.into());
-            let index = y * self.width + x;
-            if self.terrain(x, y) != Some(Terrain::Ground) || !self.soldier_cells[index] {
+            if !self.is_free_ground(cell) {
                 return false;
             }
-            self.soldier_cells[index] = false;
+            self.soldier_cells[usize::from(cell.y) * self.width + usize::from(cell.x)] = false;
         }
         true
+    }
+
+    /// Whether the cell is on the map, and nothing stands on its ground except perhaps units.
+    pub(crate) fn is_free_ground(&self, cell: Cell) -> bool {
+        self.terrain(cell.x.into(), cell.y.into()) == Some(Terrain::Ground)
+            && self.is_passable(cell)
+    }
+
+    /// Closes cells of free ground, after a building has been placed on them.
+    pub(crate) fn occupy(&mut self, cells: impl Iterator<Item = Cell>) {
+        let are_free = self.close(cells);
+        debug_assert!(are_free, "the site has been checked");
+        self.vehicle_cells = self.find_vehicle_cells();
     }
 
     /// Opens cells of the ground again, after the building on them has been destroyed.
@@ -421,6 +434,11 @@ impl Map {
     pub fn roads(&self) -> &[Road] {
         &self.roads
     }
+
+    /// Credits with which each side starts.
+    pub fn start_credits(&self) -> u32 {
+        self.start_credits
+    }
 }
 
 #[derive(Deserialize)]
@@ -437,6 +455,9 @@ struct MapFile {
     buildings: Vec<StartBuilding>,
     #[serde(default)]
     roads: Vec<Road>,
+    /// Credits with which each side starts.
+    #[serde(default)]
+    credits: u32,
 }
 
 /// Rows, columns, attacks and roads count from 1, as in a text editor.

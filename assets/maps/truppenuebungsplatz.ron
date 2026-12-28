@@ -91,6 +91,8 @@
         (side: Red, unit: Wehrpflichtiger, cell: (51, 54)),
         (side: Red, unit: Wehrpflichtiger, cell: (52, 51)),
     ],
+    // Each side starts with these credits.
+    credits: 5000,
     buildings: [
         // The Hamsters bring the Flimmer of the field in the south to this refinery.
         (side: Blue, building: Raffinerie, cell: (1, 25)),

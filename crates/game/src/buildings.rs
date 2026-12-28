@@ -21,7 +21,7 @@ impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_buildings).add_systems(
             FixedUpdate,
-            follow_buildings
+            (spawn_buildings, follow_buildings)
                 .after(advance_battle)
                 .run_if(in_state(Screen::Battle)),
         );
@@ -98,8 +98,17 @@ fn model_path(kind: BuildingKind) -> &'static str {
     }
 }
 
-fn spawn_buildings(mut commands: Commands, battle: Res<Battle>, assets: Res<AssetServer>) {
+/// Shows the buildings of the map and those that a side has placed since the last step.
+fn spawn_buildings(
+    mut commands: Commands,
+    battle: Res<Battle>,
+    assets: Res<AssetServer>,
+    displayed: Query<&DisplayedBuilding>,
+) {
     for building in battle.buildings() {
+        if displayed.iter().any(|shown| shown.id == building.id) {
+            continue;
+        }
         let model = GltfAssetLabel::Scene(0).from_asset(model_path(building.kind));
         let displayed = DisplayedBuilding::new(building);
         let centre = displayed.footprint().center();
@@ -226,6 +235,38 @@ mod tests {
             let expected = Vec3::new(hit.0, HIT_HEIGHT, hit.1);
             assert!(point.distance(expected) < 1e-4, "{point}");
         }
+    }
+
+    #[test]
+    fn spawns_only_buildings_that_are_not_displayed_yet() {
+        let map = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
+        let map = Map::from_ron(map).unwrap();
+        let rules = rules_of_the_game();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<WorldAsset>()
+            .add_plugins(BattlePlugin { map, rules })
+            .add_systems(Update, spawn_buildings);
+        let world = app.world_mut();
+        // The first building of the map. The others are missing, as if a side had just placed them.
+        world.spawn(building_at(
+            0,
+            Side::Blue,
+            BuildingKind::Raffinerie,
+            (1, 25),
+        ));
+        for _ in 0..2 {
+            world.run_schedule(Update);
+        }
+
+        let mut shown: Vec<_> = world
+            .query::<&DisplayedBuilding>()
+            .iter(world)
+            .map(|building| building.id.0)
+            .collect();
+        shown.sort_unstable();
+        let count = world.resource::<Battle>().buildings().len() as u32;
+        assert_eq!(shown, (0..count).collect::<Vec<_>>());
     }
 
     #[test]
