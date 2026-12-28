@@ -10,8 +10,11 @@ use sim::flimmer::FlimmerCell;
 #[cfg(test)]
 use sim::flimmer::FlimmerRules;
 use sim::map::{Cell, Map, Terrain};
+use sim::power::Power;
 use sim::rules::Rules;
 use sim::simulation::{Command, STEPS_PER_SECOND, Shot, Simulation, Target, Unit, UnitId};
+use sim::status::ProductStatus;
+use sim::training::MAX_ORDERS_PER_KIND;
 #[cfg(test)]
 use sim::units::UnitRules;
 use sim::units::{Side, UnitKind};
@@ -22,6 +25,13 @@ const SEED: u64 = 1990;
 
 /// The side that the player commands.
 pub const PLAYER: Side = Side::Blue;
+
+/// Something that the player can order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Product {
+    Building(BuildingKind),
+    Unit(UnitKind),
+}
 
 pub struct BattlePlugin {
     pub map: Map,
@@ -74,6 +84,124 @@ impl Battle {
 
     pub fn credits(&self, side: Side) -> u32 {
         self.simulation.credits(side)
+    }
+
+    /// Power of the player.
+    pub fn power(&self) -> Power {
+        self.simulation.power(PLAYER)
+    }
+
+    /// Speed of the production on a shortage of power.
+    pub fn shortage_speed_percent(&self) -> u16 {
+        self.simulation.rules().buildings.shortage_speed_percent()
+    }
+
+    /// Cost in credits, or 0 for a building that nobody can construct.
+    pub fn cost(&self, product: Product) -> u32 {
+        let rules = self.simulation.rules();
+        match product {
+            Product::Building(kind) => rules
+                .buildings
+                .values(kind)
+                .construction()
+                .map_or(0, |values| values.price().cost()),
+            Product::Unit(kind) => rules.units.values(kind).price().cost(),
+        }
+    }
+
+    /// What the player can do with the product. A building that nobody can construct is always locked.
+    pub fn status(&self, product: Product) -> ProductStatus {
+        match product {
+            Product::Building(kind) => self
+                .simulation
+                .building_status(PLAYER, kind)
+                .unwrap_or(ProductStatus::Locked),
+            Product::Unit(kind) => self.simulation.unit_status(PLAYER, kind),
+        }
+    }
+
+    /// How many of these the player has ordered and not got yet.
+    pub fn ordered(&self, product: Product) -> usize {
+        match product {
+            Product::Building(kind) => {
+                let yard = self.simulation.construction_yard(PLAYER);
+                let is_current = yard.current().is_some_and(|current| current.kind == kind);
+                usize::from(is_current || yard.ready().contains(&kind))
+            }
+            Product::Unit(kind) => {
+                let training = self.simulation.training(PLAYER);
+                training.queue(kind).count(kind)
+            }
+        }
+    }
+
+    /// Orders one of these. Returns `false` if this is not possible at the moment.
+    pub fn order_product(&mut self, product: Product) -> bool {
+        let status = self.status(product);
+        let (is_possible, command) = match product {
+            Product::Building(building) => (
+                status == ProductStatus::Available,
+                Command::Construct {
+                    side: PLAYER,
+                    building,
+                },
+            ),
+            Product::Unit(unit) => (
+                status != ProductStatus::Locked && self.ordered(product) < MAX_ORDERS_PER_KIND,
+                Command::Train { side: PLAYER, unit },
+            ),
+        };
+        if is_possible {
+            self.orders.push(command);
+        }
+        is_possible
+    }
+
+    /// Gives up the last one of these. Returns `false` if there is none.
+    pub fn cancel_product(&mut self, product: Product) -> bool {
+        let is_possible = self.ordered(product) > 0;
+        if is_possible {
+            self.orders.push(match product {
+                Product::Building(building) => Command::CancelConstruction {
+                    side: PLAYER,
+                    building,
+                },
+                Product::Unit(unit) => Command::CancelTraining { side: PLAYER, unit },
+            });
+        }
+        is_possible
+    }
+
+    /// Places a building that is ready, with its middle as close to this point of the map as possible. Returns `false`
+    /// if the site is not valid.
+    pub fn place(&mut self, building: BuildingKind, point: Vec2) -> bool {
+        let (width, height) = building.size();
+        let corner = (point - Vec2::new(width.into(), height.into()) / 2.0).round();
+        let Some(cell) = self.cell_at(corner) else {
+            return false;
+        };
+        let is_valid = self.simulation.site(PLAYER, building, cell).is_valid();
+        if is_valid {
+            self.orders.push(Command::Place {
+                side: PLAYER,
+                building,
+                cell,
+            });
+        }
+        is_valid
+    }
+
+    /// Cell to which new units of the player from this type of building drive.
+    pub fn rally_point(&self, building: BuildingKind) -> Option<Cell> {
+        self.simulation.training(PLAYER).rally_point(building)
+    }
+
+    pub fn set_rally_point(&mut self, building: BuildingKind, cell: Cell) {
+        self.orders.push(Command::SetRallyPoint {
+            side: PLAYER,
+            building,
+            cell,
+        });
     }
 
     /// Shots of the last step.

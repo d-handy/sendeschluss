@@ -4,6 +4,7 @@ use crate::buildings::{Building, BuildingKind, BuildingRules, has};
 use crate::map::{Cell, Map, cells_from};
 use crate::occupancy::are_close;
 use crate::simulation::Unit;
+use crate::status::ProductStatus;
 use crate::units::Side;
 
 /// Free cells that stay between all buildings, so that soldiers get through.
@@ -81,6 +82,32 @@ impl ConstructionYard {
         }
     }
 
+    /// What the side can do with this type. `None` if nobody can construct it.
+    pub(crate) fn status(
+        &self,
+        kind: BuildingKind,
+        side: Side,
+        buildings: &[Building],
+        rules: &BuildingRules,
+        credits: u32,
+    ) -> Option<ProductStatus> {
+        let values = rules.values(kind).construction()?;
+        let status = if !has(side, BuildingKind::Kommandantur, buildings) {
+            ProductStatus::Locked
+        } else if self.ready.contains(&kind) {
+            ProductStatus::Ready
+        } else if let Some(current) = self.current.filter(|current| current.kind == kind) {
+            values.price().status_after(current.steps, credits)
+        } else if !has(side, values.needs(), buildings) {
+            ProductStatus::Locked
+        } else if self.current.is_some() {
+            ProductStatus::Busy
+        } else {
+            ProductStatus::Available
+        };
+        Some(status)
+    }
+
     /// Whether the building waits for a place. Without a Kommandantur, the side cannot place it.
     pub(crate) fn can_place(&self, kind: BuildingKind, side: Side, buildings: &[Building]) -> bool {
         self.ready.contains(&kind) && has(side, BuildingKind::Kommandantur, buildings)
@@ -156,6 +183,7 @@ mod tests {
     use crate::map::StartBuilding;
     use crate::rules::rules_of_the_game;
     use crate::simulation::{Command, Simulation, UnitId};
+    use crate::status::Progress;
 
     const ALL: [BuildingKind; 5] = [
         BuildingKind::Kommandantur,
@@ -256,6 +284,52 @@ mod tests {
         let enemy = base(Side::Red, &[BuildingKind::Kommandantur]);
         advance(&mut yard, &enemy, &mut credits, 50);
         assert_eq!((yard, credits), before);
+    }
+
+    #[test]
+    fn status_shows_what_the_side_can_do() {
+        use ProductStatus::{Available, Busy, InWork, Locked, OutOfCredits, Ready};
+        let all_types = |yard: &ConstructionYard, buildings: &[Building], credits| {
+            ALL.map(|kind| yard.status(kind, Side::Blue, buildings, &rules(), credits))
+        };
+        let progress = |steps| Progress { steps, total: 40 };
+
+        let with_reaktor = base(
+            Side::Blue,
+            &[BuildingKind::Kommandantur, BuildingKind::Reaktor],
+        );
+        let (yard, base) = reaktor_after(8, &mut 10);
+        // The next credit is due in step 12.
+        let in_work = [
+            None,
+            Some(InWork(progress(8))),
+            Some(Locked),
+            Some(Locked),
+            Some(Locked),
+        ];
+        assert_eq!(all_types(&yard, &base, 0), in_work);
+        let (yard, _) = reaktor_after(23, &mut 5);
+        let halted = Some(OutOfCredits(progress(23)));
+        assert_eq!(all_types(&yard, &base, 0)[1], halted);
+
+        let (yard, _) = reaktor_after(40, &mut 10);
+        let ready = [None, Some(Ready), Some(Locked), Some(Locked), Some(Locked)];
+        assert_eq!(all_types(&yard, &base, 0), ready);
+        assert_eq!(all_types(&yard, &[], 0)[1], Some(Locked));
+
+        let mut yard = ConstructionYard::default();
+        let idle = [
+            None,
+            Some(Available),
+            Some(Available),
+            Some(Available),
+            Some(Locked),
+        ];
+        assert_eq!(all_types(&yard, &with_reaktor, 0), idle);
+        yard.begin(BuildingKind::Kaserne, Side::Blue, &with_reaktor, &rules());
+        let one_begun = all_types(&yard, &with_reaktor, 9);
+        assert_eq!(one_begun[1..3], [Some(Busy), Some(Busy)]);
+        assert!(matches!(one_begun[3], Some(InWork(_))));
     }
 
     #[test]

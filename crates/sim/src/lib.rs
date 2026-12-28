@@ -20,5 +20,6 @@ pub mod random;
 pub mod replay;
 pub mod rules;
 pub mod simulation;
+pub mod status;
 pub mod training;
 pub mod units;

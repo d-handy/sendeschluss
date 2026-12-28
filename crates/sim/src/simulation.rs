@@ -18,6 +18,7 @@ use crate::path::{find_path, is_path_open};
 use crate::power::Power;
 use crate::random::Random;
 use crate::rules::Rules;
+use crate::status::ProductStatus;
 use crate::training::Training;
 use crate::units::{Side, UnitKind, UnitRules, WeaponKind};
 
@@ -614,7 +615,7 @@ impl Simulation {
                 };
                 let id = self.add_unit(unit);
                 self.state.training[side as usize].release(kind);
-                let rally_point = self.training(side).queue(kind).rally_point();
+                let rally_point = self.training(side).rally_point(kind.trained_in());
                 if let Some(cell) = rally_point
                     && kind != UnitKind::Hamster
                 {
@@ -938,6 +939,28 @@ impl Simulation {
     /// Buildings that this side has ordered and not placed yet.
     pub fn construction_yard(&self, side: Side) -> &ConstructionYard {
         &self.state.construction_yards[side as usize]
+    }
+
+    /// What this side can do with a type of building. `None` if nobody can construct it.
+    pub fn building_status(&self, side: Side, kind: BuildingKind) -> Option<ProductStatus> {
+        self.construction_yard(side).status(
+            kind,
+            side,
+            &self.state.buildings,
+            &self.rules.buildings,
+            self.credits(side),
+        )
+    }
+
+    /// What this side can do with a type of unit.
+    pub fn unit_status(&self, side: Side, kind: UnitKind) -> ProductStatus {
+        self.training(side).status(
+            kind,
+            side,
+            &self.state.buildings,
+            &self.rules.units,
+            self.credits(side),
+        )
     }
 
     /// Units that this side has ordered.

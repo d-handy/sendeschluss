@@ -10,7 +10,7 @@ use crate::battle::PLAYER;
 use crate::buildings::{Collapsing, DisplayedBuilding};
 use crate::camera::{WorldCamera, move_camera, pixels_per_cell};
 use crate::main_menu::{PHOSPHOR, Screen};
-use crate::orders::AttackMode;
+use crate::orders::ClickMode;
 use crate::overlay::{Overlay, corners, line_width, place_overlays};
 use crate::pixel_view::{PixelView, ViewLayout};
 use crate::units::{DisplayedUnit, place_units};
@@ -254,12 +254,11 @@ pub fn select_units(
     keys: Res<ButtonInput<KeyCode>>,
     cursor: MapCursor,
     displayed: Query<(&DisplayedUnit, &Transform)>,
-    attack_mode: Res<AttackMode>,
+    mode: Res<ClickMode>,
     mut drag: ResMut<Drag>,
     mut selection: ResMut<Selection>,
 ) {
-    // In attack mode, the click is an order.
-    if mouse.just_pressed(MouseButton::Left) && !attack_mode.0 {
+    if mouse.just_pressed(MouseButton::Left) && *mode == ClickMode::Select {
         drag.0 = cursor.uncovered_position();
     }
     if mouse.pressed(MouseButton::Left) {
@@ -389,7 +388,7 @@ mod tests {
             .init_resource::<ViewLayout>()
             .init_resource::<Selection>()
             .init_resource::<Drag>()
-            .init_resource::<AttackMode>()
+            .init_resource::<ClickMode>()
             .add_systems(
                 Update,
                 (forget_destroyed_units, use_groups, select_units).chain(),
@@ -492,10 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn click_in_attack_mode_does_not_change_the_selection() {
+    fn click_for_an_order_does_not_change_the_selection() {
         let mut app = app();
         click(&mut app, over(NEAR));
-        app.world_mut().resource_mut::<AttackMode>().0 = true;
+        app.world_mut().insert_resource(ClickMode::AttackMove);
         assert_eq!(click(&mut app, over(FAR)), [NEAR]);
     }
 

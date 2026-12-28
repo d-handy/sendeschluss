@@ -59,6 +59,20 @@ The placeholders have the same licence as the code.
 |---|---|---|---|
 | `assets/portraits/kniffka_neutral.png` | 96 × 96 | Made for this project with [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) and the pixel art LoRA by tarn59 (both `Apache-2.0`), then cropped, scaled down and reduced to 64 colours | `MIT OR Apache-2.0` |
 
+## Tiles
+
+| File | Size | Source | Licence |
+|---|---|---|---|
+| `assets/tiles/hamster.png` | 64 × 48 | Copy of `assets/placeholders/units/kachel_hamster.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/instandsetzungswerk.png` | 64 × 48 | Copy of `assets/placeholders/buildings/kachel_werk.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/kaserne.png` | 64 × 48 | Copy of `assets/placeholders/buildings/kachel_kaserne.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/raffinerie.png` | 64 × 48 | Copy of `assets/placeholders/buildings/kachel_raffinerie.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/raketentrupp.png` | 64 × 48 | Copy of `assets/placeholders/units/kachel_raketentrupp.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/reaktor.png` | 64 × 48 | Copy of `assets/placeholders/buildings/kachel_reaktor.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/spitzmaus.png` | 64 × 48 | Copy of `assets/placeholders/units/kachel_spitzmaus.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/vielfrass.png` | 64 × 48 | Copy of `assets/placeholders/units/kachel_vielfrass.png` | `MIT OR Apache-2.0` |
+| `assets/tiles/wehrpflichtiger.png` | 64 × 48 | Copy of `assets/placeholders/units/kachel_wehrpflichtiger.png` | `MIT OR Apache-2.0` |
+
 ## Models
 
 | File | Movable parts | Source | Licence |

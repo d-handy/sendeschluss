@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use crate::buildings::{Building, BuildingKind, has};
 use crate::map::Cell;
+use crate::status::ProductStatus;
 use crate::units::{Side, UnitKind, UnitRules};
 
 /// Units of one type that can wait in a queue, including the current one.
@@ -16,6 +17,7 @@ pub struct TrainingQueue {
     orders: VecDeque<UnitKind>,
     /// Finished steps of the current unit. A step only counts if the side could pay for it.
     steps: u32,
+    /// Cell to which new units drive, except for Hamsters.
     rally_point: Option<Cell>,
 }
 
@@ -32,11 +34,6 @@ impl TrainingQueue {
     /// Number of ordered units of this type, including the current one.
     pub fn count(&self, kind: UnitKind) -> usize {
         self.orders.iter().filter(|order| **order == kind).count()
-    }
-
-    /// Cell to which new units drive, except for Hamsters.
-    pub fn rally_point(&self) -> Option<Cell> {
-        self.rally_point
     }
 
     /// Pays for one step of the current unit and carries it out. A finished unit holds up the others.
@@ -90,6 +87,32 @@ impl Training {
         }
     }
 
+    /// What the side can do with this type.
+    pub(crate) fn status(
+        &self,
+        kind: UnitKind,
+        side: Side,
+        buildings: &[Building],
+        rules: &UnitRules,
+        credits: u32,
+    ) -> ProductStatus {
+        let queue = self.queue(kind);
+        let price = rules.values(kind).price();
+        if !has(side, kind.trained_in(), buildings) {
+            ProductStatus::Locked
+        } else if queue.current() == Some(kind) {
+            if queue.steps < price.steps() {
+                price.status_after(queue.steps, credits)
+            } else {
+                ProductStatus::NoRoom
+            }
+        } else if queue.count(kind) > 0 {
+            ProductStatus::Queued
+        } else {
+            ProductStatus::Available
+        }
+    }
+
     /// Adds a unit to its queue. Nothing happens without the building for it, or if too many of its type wait there.
     pub(crate) fn order(&mut self, kind: UnitKind, side: Side, buildings: &[Building]) {
         let queue = self.queue_mut(kind);
@@ -132,6 +155,15 @@ impl Training {
         queue.steps = 0;
     }
 
+    /// Cell to which new units from this type of building drive, except for Hamsters.
+    pub fn rally_point(&self, building: BuildingKind) -> Option<Cell> {
+        match building {
+            BuildingKind::Kaserne => self.infantry.rally_point,
+            BuildingKind::Instandsetzungswerk => self.vehicles.rally_point,
+            BuildingKind::Kommandantur | BuildingKind::Reaktor | BuildingKind::Raffinerie => None,
+        }
+    }
+
     /// Nothing happens if units do not come from this type of building.
     pub(crate) fn set_rally_point(&mut self, building: BuildingKind, cell: Cell) {
         match building {
@@ -154,6 +186,7 @@ mod tests {
     use crate::map::Map;
     use crate::rules::rules_of_the_game;
     use crate::simulation::{Command, Simulation, Unit, UnitId};
+    use crate::status::Progress;
 
     const BLUE: Side = Side::Blue;
     const KASERNE: &str = "(side: Blue, building: Kaserne, cell: (0, 0)),";
@@ -248,6 +281,10 @@ mod tests {
             (Some(Spitzmaus), 21)
         );
         assert_eq!(infantry.count(Wehrpflichtiger), 1);
+        assert_eq!(
+            simulation.unit_status(BLUE, Wehrpflichtiger),
+            ProductStatus::Queued
+        );
     }
 
     #[test]
@@ -268,6 +305,16 @@ mod tests {
         // The Wehrpflichtiger costs one credit per step.
         let steps = |simulation: &Simulation| simulation.training(BLUE).queue(Raketentrupp).steps();
         assert_eq!((steps(&poor), poor.credits(BLUE)), (10, 0));
+        let halted = ProductStatus::OutOfCredits(Progress {
+            steps: 10,
+            total: 100,
+        });
+        assert_eq!(poor.unit_status(BLUE, Wehrpflichtiger), halted);
+        assert_eq!(
+            poor.unit_status(BLUE, Raketentrupp),
+            ProductStatus::Available
+        );
+        assert_eq!(poor.unit_status(BLUE, Spitzmaus), ProductStatus::Locked);
 
         let rules = rules_of_the_game().units;
         let mut training = poor.training(BLUE).clone();
@@ -398,6 +445,10 @@ mod tests {
         let queue =
             |simulation: &Simulation| simulation.training(BLUE).queue(Spitzmaus).count(Spitzmaus);
         assert_eq!((count(&simulation), queue(&simulation)), (1, 2));
+        assert_eq!(
+            simulation.unit_status(BLUE, Spitzmaus),
+            ProductStatus::NoRoom
+        );
 
         simulation.advance(&[Command::Move {
             unit: UnitId(0),

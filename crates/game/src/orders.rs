@@ -1,11 +1,13 @@
-//! Lets the player send the selected units to a place or against an enemy.
+//! Lets the player send the selected units to a place or against an enemy, place buildings and set rally points.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
+use sim::buildings::BuildingKind;
 use sim::simulation::Target;
+use sim::status::ProductStatus;
 
-use crate::battle::Battle;
+use crate::battle::{Battle, Product};
 use crate::camera::pixels_per_cell;
 use crate::main_menu::{PHOSPHOR, RED, Screen};
 use crate::overlay::{Overlay, corners, place_overlays};
@@ -26,7 +28,7 @@ pub struct OrdersPlugin;
 
 impl Plugin for OrdersPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AttackMode>()
+        app.init_resource::<ClickMode>()
             .add_systems(
                 Update,
                 (read_keys, give_orders, animate_marks, choose_cursor)
@@ -39,9 +41,18 @@ impl Plugin for OrdersPlugin {
     }
 }
 
-/// Whether the next left click sends the selected units on an attack move.
-#[derive(Resource, Default)]
-pub struct AttackMode(pub bool);
+/// What the next left click on the map does.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClickMode {
+    #[default]
+    Select,
+    /// Sends the selected units on an attack move.
+    AttackMove,
+    /// Places this building, which is ready.
+    Place(BuildingKind),
+    /// Sets the rally point for units from this type of building.
+    SetRallyPoint(BuildingKind),
+}
 
 /// Shows for a moment where an order leads.
 #[derive(Component)]
@@ -69,19 +80,28 @@ fn read_keys(
     keys: Res<ButtonInput<KeyCode>>,
     selection: Res<Selection>,
     mut battle: ResMut<Battle>,
-    mut mode: ResMut<AttackMode>,
+    mut mode: ResMut<ClickMode>,
 ) {
-    if keys.just_pressed(ATTACK_MOVE_KEY) {
-        mode.0 = true;
+    let has_armed = battle.has_armed(&selection.units);
+    if keys.just_pressed(ATTACK_MOVE_KEY) && has_armed {
+        *mode = ClickMode::AttackMove;
     }
-    if keys.just_pressed(STOP_KEY) && !selection.units.is_empty() {
+    let is_stopping = keys.just_pressed(STOP_KEY) && !selection.units.is_empty();
+    if is_stopping {
         commands.trigger(PlaySound::click());
         battle.order_stop(&selection.units);
-        mode.0 = false;
     }
-    // The last armed unit may also have been destroyed in the meantime.
-    if keys.just_pressed(KeyCode::Escape) || !battle.has_armed(&selection.units) {
-        mode.0 = false;
+    let is_possible = match *mode {
+        ClickMode::Select | ClickMode::SetRallyPoint(_) => true,
+        // The last armed unit may have been destroyed in the meantime.
+        ClickMode::AttackMove => has_armed && !is_stopping,
+        // The same goes for the Kommandantur, and the player may have cancelled the building.
+        ClickMode::Place(building) => {
+            battle.status(Product::Building(building)) == ProductStatus::Ready
+        }
+    };
+    if keys.just_pressed(KeyCode::Escape) || !is_possible {
+        mode.set_if_neq(ClickMode::Select);
     }
 }
 
@@ -90,27 +110,50 @@ fn give_orders(
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Pointer,
     selection: Res<Selection>,
-    mut mode: ResMut<AttackMode>,
+    mut mode: ResMut<ClickMode>,
     mut battle: ResMut<Battle>,
     view: Single<Entity, With<PixelView>>,
 ) {
-    let is_attack_move = mode.0;
-    if is_attack_move && mouse.just_pressed(MouseButton::Right) {
-        mode.0 = false;
-        return;
-    }
-    let button = if is_attack_move {
-        MouseButton::Left
-    } else {
-        MouseButton::Right
-    };
-    if !mouse.just_pressed(button) || selection.units.is_empty() {
-        return;
-    }
     let Some(place) = pointer.cursor.uncovered_position() else {
         return;
     };
-    mode.0 = false;
+    let button = if *mode == ClickMode::Select {
+        MouseButton::Right
+    } else if mouse.just_pressed(MouseButton::Right) {
+        *mode = ClickMode::Select;
+        return;
+    } else {
+        MouseButton::Left
+    };
+    if !mouse.just_pressed(button) {
+        return;
+    }
+    // The middle of the pixel. Its corner could lie in the next cell.
+    let point = (place + 0.5) / pixels_per_cell();
+    let is_done = match *mode {
+        ClickMode::Select | ClickMode::AttackMove => None,
+        ClickMode::Place(building) => Some(battle.place(building, point)),
+        ClickMode::SetRallyPoint(building) => {
+            let cell = battle.cell_at(point);
+            if let Some(cell) = cell {
+                battle.set_rally_point(building, cell);
+            }
+            Some(cell.is_some())
+        }
+    };
+    if let Some(is_done) = is_done {
+        // After a click on a wrong place, the player can try another one.
+        if is_done {
+            *mode = ClickMode::Select;
+            commands.trigger(PlaySound::click());
+        }
+        return;
+    }
+    if selection.units.is_empty() {
+        return;
+    }
+    let is_attack_move = *mode == ClickMode::AttackMove;
+    *mode = ClickMode::Select;
 
     let (goal, area, colour) = if let Some(enemy) = pointer.frames.enemy_at(place) {
         if !battle.has_armed(&selection.units) {
@@ -119,8 +162,7 @@ fn give_orders(
         battle.order_attack(&selection.units, enemy);
         (Goal::Enemy(enemy), Rect::default(), RED)
     } else {
-        // The middle of the pixel. Its corner could lie in the next cell.
-        let Some(mut cell) = battle.cell_at((place + 0.5) / pixels_per_cell()) else {
+        let Some(mut cell) = battle.cell_at(point) else {
             return;
         };
         // A click on a roof means the building and not the ground behind it.
@@ -176,12 +218,12 @@ fn animate_marks(
     }
 }
 
-/// Shows a crosshair if a click would attack.
+/// Shows a crosshair if a click would attack, and a cross if it chooses a cell.
 fn choose_cursor(
     mut commands: Commands,
     pointer: Pointer,
     selection: Res<Selection>,
-    mode: Res<AttackMode>,
+    mode: Res<ClickMode>,
     battle: Res<Battle>,
     window: Single<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,
 ) {
@@ -189,11 +231,13 @@ fn choose_cursor(
         let place = pointer.cursor.uncovered_position();
         place.is_some_and(|place| pointer.frames.enemy_at(place).is_some())
     };
-    let attacks = mode.0 || (battle.has_armed(&selection.units) && is_over_enemy());
-    let icon = if attacks {
-        SystemCursorIcon::Crosshair
-    } else {
-        SystemCursorIcon::Default
+    let icon = match *mode {
+        ClickMode::Place(_) | ClickMode::SetRallyPoint(_) => SystemCursorIcon::Cell,
+        ClickMode::AttackMove => SystemCursorIcon::Crosshair,
+        ClickMode::Select if battle.has_armed(&selection.units) && is_over_enemy() => {
+            SystemCursorIcon::Crosshair
+        }
+        ClickMode::Select => SystemCursorIcon::Default,
     };
     let icon = CursorIcon::System(icon);
     let (window, current) = *window;
@@ -204,23 +248,24 @@ fn choose_cursor(
 
 fn leave_battle(
     mut commands: Commands,
-    mut mode: ResMut<AttackMode>,
+    mut mode: ResMut<ClickMode>,
     window: Single<Entity, With<PrimaryWindow>>,
 ) {
-    mode.0 = false;
+    *mode = ClickMode::Select;
     commands.entity(*window).insert(CursorIcon::default());
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::math::DVec2;
-    use sim::buildings::{BuildingId, BuildingKind};
+    use sim::buildings::BuildingId;
     use sim::map::{Cell, Map};
     use sim::simulation::{Command, UnitId};
     use sim::units::{Side, UnitKind};
 
     use super::*;
-    use crate::battle::{BattlePlugin, rules_of_the_game};
+    use crate::battle::{BattlePlugin, advance_battle, rules_of_the_game};
     use crate::buildings::building_at;
     use crate::camera::WorldCamera;
     use crate::pixel_view::ViewLayout;
@@ -241,8 +286,12 @@ mod tests {
     const ENEMY_PLACE: Vec2 = Vec2::new(37.5, 47.5);
 
     fn app(selected: &[UnitId]) -> App {
-        let map =
-            Map::from_ron(include_str!("../../../assets/maps/truppenuebungsplatz.ron")).unwrap();
+        let map = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
+        app_on(map, selected)
+    }
+
+    fn app_on(map: &str, selected: &[UnitId]) -> App {
+        let map = Map::from_ron(map).unwrap();
         let rules = rules_of_the_game();
         let mut app = App::new();
         app.add_plugins(BattlePlugin { map, rules })
@@ -250,7 +299,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ViewLayout>()
             .init_resource::<Selection>()
-            .init_resource::<AttackMode>()
+            .init_resource::<ClickMode>()
             .add_systems(Update, (read_keys, give_orders, choose_cursor).chain());
         let world = app.world_mut();
         world.resource_mut::<Selection>().units = selected.to_vec();
@@ -422,6 +471,98 @@ mod tests {
             press(&mut app, STOP_KEY),
             [HAMSTER, SPITZMAUS].map(|unit| Command::Stop { unit })
         );
+    }
+
+    /// A base with a Reaktor that is ready. The Kommandantur covers the cells (34, 46) to (38, 48).
+    fn app_with_a_ready_reaktor() -> App {
+        let row = ".".repeat(64);
+        let map = format!(
+            "(
+                terrain: {:?},
+                credits: 5000,
+                units: [(side: Blue, unit: Spitzmaus, cell: (24, 40))],
+                buildings: [(side: Blue, building: Kommandantur, cell: (34, 46))],
+            )",
+            vec![row; 64]
+        );
+        let mut app = app_on(&map, &[UnitId(0)]);
+        let world = app.world_mut();
+        let reaktor = Product::Building(BuildingKind::Reaktor);
+        assert!(world.resource_mut::<Battle>().order_product(reaktor));
+        for _ in 0..300 {
+            world.run_system_once(advance_battle).unwrap();
+        }
+        assert_eq!(
+            world.resource::<Battle>().status(reaktor),
+            ProductStatus::Ready
+        );
+        app
+    }
+
+    const PLACE_REAKTOR: ClickMode = ClickMode::Place(BuildingKind::Reaktor);
+
+    #[test]
+    fn left_click_places_a_ready_building_around_the_cursor() {
+        let mut app = app_with_a_ready_reaktor();
+        record_sounds(&mut app);
+        app.insert_resource(PLACE_REAKTOR);
+        // The Kommandantur stands there, so the building still waits for another click.
+        let occupied = Vec2::new(35.5, 47.5);
+        assert_eq!(click(&mut app, MouseButton::Left, occupied), NO_ORDERS);
+        assert!(take_sounds(app.world_mut()).is_empty());
+        assert_eq!(*app.world().resource::<ClickMode>(), PLACE_REAKTOR);
+
+        let expected = Command::Place {
+            side: Side::Blue,
+            building: BuildingKind::Reaktor,
+            cell: Cell { x: 30, y: 46 },
+        };
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND), [expected]);
+        assert_eq!(take_sounds(app.world_mut()), [Sound::Click]);
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
+    }
+
+    #[test]
+    fn right_click_and_escape_keep_the_building_for_later() {
+        let mut app = app_with_a_ready_reaktor();
+        app.insert_resource(PLACE_REAKTOR);
+        // The selected unit does not drive there.
+        assert_eq!(click(&mut app, MouseButton::Right, GROUND), NO_ORDERS);
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
+
+        app.insert_resource(PLACE_REAKTOR);
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
+        let reaktor = Product::Building(BuildingKind::Reaktor);
+        let battle = app.world().resource::<Battle>();
+        assert_eq!(battle.status(reaktor), ProductStatus::Ready);
+    }
+
+    #[test]
+    fn placing_ends_when_the_building_is_cancelled() {
+        let mut app = app_with_a_ready_reaktor();
+        app.insert_resource(PLACE_REAKTOR);
+        let world = app.world_mut();
+        let reaktor = Product::Building(BuildingKind::Reaktor);
+        assert!(world.resource_mut::<Battle>().cancel_product(reaktor));
+        world.run_system_once(advance_battle).unwrap();
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
+        assert_eq!(*app.world().resource::<ClickMode>(), ClickMode::Select);
+    }
+
+    #[test]
+    fn left_click_sets_the_rally_point() {
+        let mut app = app(&[SPITZMAUS]);
+        let building = BuildingKind::Kaserne;
+        app.insert_resource(ClickMode::SetRallyPoint(building));
+        // Also on an enemy, because the click is no attack.
+        let expected = Command::SetRallyPoint {
+            side: Side::Blue,
+            building,
+            cell: Cell { x: 37, y: 47 },
+        };
+        assert_eq!(click(&mut app, MouseButton::Left, ENEMY_PLACE), [expected]);
+        assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
     }
 
     #[test]

@@ -77,6 +77,9 @@ cargo run --release -p game -- leistungstest --measure
 | Right click | Send the selected units to a place, or attack an enemy unit or building. Hamsters harvest a field or unload at the refinery. |
 | A, then left click | Attack move: drive to a place together, as fast as the slowest unit, and fight the enemies on the way. A right click or Esc cancels it. |
 | S | Stop the selected units |
+| Left click on a tile of the build bar | Order a building or unit. If the building is finished, the next left click on the map places it. |
+| Right click on a tile of the build bar | Cancel the last order of this type |
+| "Sammelpunkt" in the build bar, then left click | Set the rally point for new infantry or vehicles, depending on the open tab. As with placing, a right click on the map or Esc cancels it. |
 | F10 | Return from the battle to the menu |
 | + and - | Change the volume of the sound effects, or of the music with Ctrl |
 

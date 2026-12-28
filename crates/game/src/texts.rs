@@ -3,6 +3,10 @@
 use bevy::prelude::*;
 use ron::error::SpannedError;
 use serde::Deserialize;
+use sim::buildings::BuildingKind;
+use sim::units::UnitKind;
+
+use crate::battle::Product;
 
 #[derive(Resource, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -11,6 +15,9 @@ pub struct Texts {
     pub menu: MenuTexts,
     pub announcer: AnnouncerTexts,
     pub account: AccountTexts,
+    pub power: PowerTexts,
+    pub sidebar: SidebarTexts,
+    pub products: ProductNames,
     pub volume: VolumeTexts,
 }
 
@@ -72,6 +79,81 @@ impl AccountTexts {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PowerTexts {
+    pub title: String,
+    balance: String,
+    shortage: String,
+}
+
+impl PowerTexts {
+    pub fn balance(&self, demand: u32, supply: u32) -> String {
+        self.balance
+            .replace("{demand}", &demand.to_string())
+            .replace("{supply}", &supply.to_string())
+    }
+
+    pub fn shortage(&self, speed_percent: u16) -> String {
+        self.shortage
+            .replace("{percent}", &speed_percent.to_string())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SidebarTexts {
+    pub team: String,
+    pub buildings: String,
+    pub infantry: String,
+    pub vehicles: String,
+    pub locked: String,
+    pub queued: String,
+    in_work: String,
+    pub out_of_credits: String,
+    pub no_room: String,
+    pub ready: String,
+    pub rally_point: String,
+}
+
+impl SidebarTexts {
+    pub fn in_work(&self, percent: u32) -> String {
+        self.in_work.replace("{percent}", &percent.to_string())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductNames {
+    kommandantur: String,
+    reaktor: String,
+    raffinerie: String,
+    kaserne: String,
+    instandsetzungswerk: String,
+    hamster: String,
+    wehrpflichtiger: String,
+    raketentrupp: String,
+    spitzmaus: String,
+    vielfrass: String,
+}
+
+impl ProductNames {
+    pub fn name(&self, product: Product) -> &str {
+        match product {
+            Product::Building(BuildingKind::Kommandantur) => &self.kommandantur,
+            Product::Building(BuildingKind::Reaktor) => &self.reaktor,
+            Product::Building(BuildingKind::Raffinerie) => &self.raffinerie,
+            Product::Building(BuildingKind::Kaserne) => &self.kaserne,
+            Product::Building(BuildingKind::Instandsetzungswerk) => &self.instandsetzungswerk,
+            Product::Unit(UnitKind::Hamster) => &self.hamster,
+            Product::Unit(UnitKind::Wehrpflichtiger) => &self.wehrpflichtiger,
+            Product::Unit(UnitKind::Raketentrupp) => &self.raketentrupp,
+            Product::Unit(UnitKind::Spitzmaus) => &self.spitzmaus,
+            Product::Unit(UnitKind::Vielfrass) => &self.vielfrass,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VolumeTexts {
     effects: String,
     music: String,
@@ -118,6 +200,10 @@ mod tests {
         for (text, value) in [
             (texts.menu.version("1.2.3"), "1.2.3"),
             (texts.account.balance("3.275"), "3.275"),
+            (texts.power.balance(110, 90), "110"),
+            (texts.power.balance(110, 90), "90"),
+            (texts.power.shortage(50), "50"),
+            (texts.sidebar.in_work(62), "62"),
             (texts.volume.effects(70), "70"),
             (texts.volume.music(50), "50"),
         ] {

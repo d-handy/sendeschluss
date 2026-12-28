@@ -5,6 +5,7 @@ use std::num::NonZeroU16;
 use serde::Deserialize;
 
 use crate::simulation::STEPS_PER_SECOND;
+use crate::status::{ProductStatus, Progress};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,9 +33,27 @@ impl Price {
         paid as u32
     }
 
+    /// Payment for the step that follows after this number of steps.
+    fn due_after(self, steps: u32) -> u32 {
+        self.paid_after(steps + 1) - self.paid_after(steps)
+    }
+
+    /// Status of unfinished work after this number of steps.
+    pub(crate) fn status_after(self, steps: u32, credits: u32) -> ProductStatus {
+        let progress = Progress {
+            steps,
+            total: self.steps(),
+        };
+        if credits < self.due_after(steps) {
+            ProductStatus::OutOfCredits(progress)
+        } else {
+            ProductStatus::InWork(progress)
+        }
+    }
+
     /// Pays for the next step and counts it as finished. Nothing happens while the credits run short.
     pub(crate) fn pay_step(self, steps: &mut u32, credits: &mut u32) {
-        let due = self.paid_after(*steps + 1) - self.paid_after(*steps);
+        let due = self.due_after(*steps);
         if *credits >= due {
             *credits -= due;
             *steps += 1;
