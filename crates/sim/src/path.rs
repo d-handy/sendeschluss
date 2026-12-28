@@ -141,6 +141,25 @@ pub(crate) fn find_closest(
     None
 }
 
+/// Whether a unit can still go along this path, which begins beside `from`. Other units do not count.
+pub(crate) fn is_path_open(
+    map: &Map,
+    kind: UnitKind,
+    mut from: Cell,
+    path: impl IntoIterator<Item = Cell>,
+) -> bool {
+    path.into_iter().all(|cell| {
+        // The cells are neighbours, so the differences are small.
+        let direction = (
+            cell.x.wrapping_sub(from.x) as i16,
+            cell.y.wrapping_sub(from.y) as i16,
+        );
+        let next = neighbour(map, kind, from, direction);
+        from = cell;
+        next == Some(cell)
+    })
+}
+
 /// Returns the next cell in this direction if a unit can go there without cutting the corner of an obstacle.
 fn neighbour(map: &Map, kind: UnitKind, cell: Cell, (dx, dy): (i16, i16)) -> Option<Cell> {
     let x = cell.x.checked_add_signed(dx)?;
@@ -202,6 +221,28 @@ mod tests {
                 [(0, 0), (0, 1), (0, 2), (1, 2)],
                 "{obstacle}"
             );
+        }
+    }
+
+    #[test]
+    fn path_is_open_until_an_obstacle_or_its_corner_is_in_the_way() {
+        let path = [(1, 1), (2, 1), (3, 0)].map(Cell::from);
+        for (rows, soldier, vehicle) in [
+            (["......", "......", "......"], true, true),
+            (["......", "..#...", "......"], false, false),
+            // Beside the diagonal step to the last cell
+            (["......", "...#..", "......"], false, false),
+            (["......", ".....#", "......"], true, true),
+            (["......", "......", "....#."], true, false),
+        ] {
+            let map = map(&rows);
+            for (kind, expected) in [
+                (UnitKind::Wehrpflichtiger, soldier),
+                (UnitKind::Vielfrass, vehicle),
+            ] {
+                let is_open = is_path_open(&map, kind, (0, 0).into(), path);
+                assert_eq!(is_open, expected, "{kind:?} on {rows:?}");
+            }
         }
     }
 
