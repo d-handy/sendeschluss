@@ -2,8 +2,8 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 use sim::buildings::BuildingKind;
+use sim::map::Cell;
 use sim::simulation::Target;
 use sim::status::ProductStatus;
 
@@ -32,7 +32,7 @@ impl Plugin for OrdersPlugin {
         app.init_resource::<ClickMode>()
             .add_systems(
                 Update,
-                (read_keys, give_orders, animate_marks, choose_cursor)
+                (read_keys, give_orders, animate_marks)
                     .chain()
                     .after(select_units)
                     .before(place_overlays)
@@ -72,8 +72,26 @@ enum Goal {
 /// The cursor and what lies below it.
 #[derive(SystemParam)]
 pub struct Pointer<'w, 's> {
-    cursor: MapCursor<'w, 's>,
-    frames: Frames<'w, 's>,
+    pub cursor: MapCursor<'w, 's>,
+    pub frames: Frames<'w, 's>,
+}
+
+impl Pointer<'_, '_> {
+    /// The cell to which a click at this place, in pixels of the map, sends units. `None` beyond the edge of the map.
+    pub fn goal_cell(&self, battle: &Battle, place: Vec2) -> Option<Cell> {
+        let mut cell = battle.cell_at(point_of(place))?;
+        // A click on a roof means the building and not the ground behind it.
+        if let Some(building) = self.frames.building_at(place) {
+            cell.y = cell.y.max(building.cell.y);
+        }
+        Some(cell)
+    }
+}
+
+/// Point of the map in cells that belongs to a place in pixels.
+pub fn point_of(place: Vec2) -> Vec2 {
+    // The middle of the pixel. Its corner could lie in the next cell.
+    (place + 0.5) / pixels_per_cell()
 }
 
 fn read_keys(
@@ -152,8 +170,7 @@ pub fn give_orders(
     if !mouse.just_pressed(button) {
         return;
     }
-    // The middle of the pixel. Its corner could lie in the next cell.
-    let point = (place + 0.5) / pixels_per_cell();
+    let point = point_of(place);
     let is_done = match *mode {
         ClickMode::Select | ClickMode::AttackMove => None,
         ClickMode::Place(building) => {
@@ -192,13 +209,9 @@ pub fn give_orders(
         battle.order_attack(&selection.units, enemy);
         (Goal::Enemy(enemy), Rect::default(), RED)
     } else {
-        let Some(mut cell) = battle.cell_at(point) else {
+        let Some(cell) = pointer.goal_cell(&battle, place) else {
             return;
         };
-        // A click on a roof means the building and not the ground behind it.
-        if let Some(building) = pointer.frames.building_at(place) {
-            cell.y = cell.y.max(building.cell.y);
-        }
         let area = Rect::from_center_half_size(place, Vec2::splat(PLACE_MARK_SIZE.0));
         if is_attack_move {
             battle.order_attack_move(&selection.units, cell);
@@ -248,79 +261,31 @@ fn animate_marks(
     }
 }
 
-/// Shows a crosshair if a click would attack, and a cross if it chooses a cell.
-fn choose_cursor(
-    mut commands: Commands,
-    pointer: Pointer,
-    selection: Res<Selection>,
-    mode: Res<ClickMode>,
-    battle: Res<Battle>,
-    window: Single<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,
-) {
-    let is_over_enemy = || {
-        let place = pointer.cursor.uncovered_position();
-        place.is_some_and(|place| pointer.frames.enemy_at(place).is_some())
-    };
-    let icon = match *mode {
-        ClickMode::Place(_) | ClickMode::SetRallyPoint(_) => SystemCursorIcon::Cell,
-        ClickMode::AttackMove => SystemCursorIcon::Crosshair,
-        ClickMode::Select if battle.has_armed(&selection.units) && is_over_enemy() => {
-            SystemCursorIcon::Crosshair
-        }
-        ClickMode::Select => SystemCursorIcon::Default,
-    };
-    let icon = CursorIcon::System(icon);
-    let (window, current) = *window;
-    if current != Some(&icon) {
-        commands.entity(window).insert(icon);
-    }
-}
-
-fn leave_battle(
-    mut commands: Commands,
-    mut mode: ResMut<ClickMode>,
-    window: Single<Entity, With<PrimaryWindow>>,
-) {
+fn leave_battle(mut mode: ResMut<ClickMode>) {
     *mode = ClickMode::Select;
-    commands.entity(*window).insert(CursorIcon::default());
 }
 
+/// A battle with a cursor and one enemy, for tests of everything that depends on clicks.
 #[cfg(test)]
-mod tests {
+pub mod testing {
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::math::DVec2;
-    use sim::buildings::BuildingId;
-    use sim::map::{Cell, Map};
+    use bevy::window::PrimaryWindow;
+    use sim::map::Map;
     use sim::simulation::{Command, UnitId};
     use sim::units::{Side, UnitKind};
 
     use super::*;
     use crate::battle::{BattlePlugin, advance_battle, rules_of_the_game};
-    use crate::buildings::building_at;
     use crate::camera::WorldCamera;
     use crate::pixel_view::ViewLayout;
-    use crate::selection::CoversMap;
-    use crate::sounds::Sound;
-    use crate::sounds::recording::{record_sounds, take_sounds};
     use crate::units::DisplayedUnit;
 
-    // Numbers of units on the training ground
-    const HAMSTER: UnitId = UnitId(0);
-    const SPITZMAUS: UnitId = UnitId(2);
-    const ENEMY: UnitId = UnitId(10);
-
-    const NO_ORDERS: [Command; 0] = [];
-
-    const GROUND: Vec2 = Vec2::new(31.5, 47.5);
+    pub const ENEMY: UnitId = UnitId(10);
+    pub const GROUND: Vec2 = Vec2::new(31.5, 47.5);
     /// Where the enemy appears in these tests.
-    const ENEMY_PLACE: Vec2 = Vec2::new(37.5, 47.5);
+    pub const ENEMY_PLACE: Vec2 = Vec2::new(37.5, 47.5);
 
-    fn app(selected: &[UnitId]) -> App {
-        let map = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
-        app_on(map, selected)
-    }
-
-    fn app_on(map: &str, selected: &[UnitId]) -> App {
+    pub fn app_on(map: &str, selected: &[UnitId]) -> App {
         let map = Map::from_ron(map).unwrap();
         let rules = rules_of_the_game();
         let mut app = App::new();
@@ -330,7 +295,7 @@ mod tests {
             .init_resource::<ViewLayout>()
             .init_resource::<Selection>()
             .init_resource::<ClickMode>()
-            .add_systems(Update, (read_keys, give_orders, choose_cursor).chain());
+            .add_systems(Update, (read_keys, give_orders).chain());
         let world = app.world_mut();
         world.resource_mut::<Selection>().units = selected.to_vec();
         world.spawn((Window::default(), PrimaryWindow));
@@ -348,7 +313,7 @@ mod tests {
     }
 
     /// Runs one picture and returns the orders that it has given.
-    fn update(app: &mut App) -> Vec<Command> {
+    pub fn update(app: &mut App) -> Vec<Command> {
         let world = app.world_mut();
         world.run_schedule(Update);
         world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
@@ -356,28 +321,84 @@ mod tests {
         world.resource_mut::<Battle>().take_orders()
     }
 
-    fn press(app: &mut App, key: KeyCode) -> Vec<Command> {
-        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.press(key);
-        update(app)
-    }
-
-    fn click(app: &mut App, button: MouseButton, place: Vec2) -> Vec<Command> {
+    /// Moves the cursor to this place of the map, in cells.
+    pub fn point_at(app: &mut App, place: Vec2) {
         let world = app.world_mut();
         let corner = WorldCamera::at_start().corner_pixel().as_vec2();
         let cursor = place * pixels_per_cell() - corner;
         let mut windows = world.query::<&mut Window>();
         let mut window = windows.single_mut(world).unwrap();
-        window.set_physical_cursor_position(Some(DVec2::new(cursor.x.into(), cursor.y.into())));
-        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        window.set_physical_cursor_position(Some(cursor.as_dvec2()));
+    }
+
+    pub fn click(app: &mut App, button: MouseButton, place: Vec2) -> Vec<Command> {
+        point_at(app, place);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
         mouse.press(button);
         update(app)
     }
 
-    fn shows_crosshair(app: &mut App) -> bool {
+    /// A base with a Reaktor that is ready. The Kommandantur covers the cells (34, 46) to (38, 48).
+    pub fn app_with_a_ready_reaktor() -> App {
+        let row = ".".repeat(64);
+        let map = format!(
+            "(
+                terrain: {:?},
+                credits: 5000,
+                units: [(side: Blue, unit: Spitzmaus, cell: (24, 40))],
+                buildings: [(side: Blue, building: Kommandantur, cell: (34, 46))],
+            )",
+            vec![row; 64]
+        );
+        let mut app = app_on(&map, &[UnitId(0)]);
         let world = app.world_mut();
-        let mut icons = world.query::<&CursorIcon>();
-        *icons.single(world).unwrap() == CursorIcon::System(SystemCursorIcon::Crosshair)
+        let reaktor = Product::Building(BuildingKind::Reaktor);
+        assert!(world.resource_mut::<Battle>().order_product(reaktor));
+        for _ in 0..300 {
+            world.run_system_once(advance_battle).unwrap();
+        }
+        assert_eq!(
+            world.resource::<Battle>().status(reaktor),
+            ProductStatus::Ready
+        );
+        app
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use sim::buildings::BuildingId;
+    use sim::map::Cell;
+    use sim::simulation::{Command, UnitId};
+    use sim::units::Side;
+
+    use super::testing::{
+        ENEMY, ENEMY_PLACE, GROUND, app_on, app_with_a_ready_reaktor, click, update,
+    };
+    use super::*;
+    use crate::battle::advance_battle;
+    use crate::buildings::building_at;
+    use crate::camera::WorldCamera;
+    use crate::selection::CoversMap;
+    use crate::sounds::Sound;
+    use crate::sounds::recording::{record_sounds, take_sounds};
+
+    // Numbers of units on the training ground
+    const HAMSTER: UnitId = UnitId(0);
+    const SPITZMAUS: UnitId = UnitId(2);
+
+    const NO_ORDERS: [Command; 0] = [];
+
+    fn app(selected: &[UnitId]) -> App {
+        let map = include_str!("../../../assets/maps/truppenuebungsplatz.ron");
+        app_on(map, selected)
+    }
+
+    fn press(app: &mut App, key: KeyCode) -> Vec<Command> {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(key);
+        update(app)
     }
 
     #[test]
@@ -390,14 +411,12 @@ mod tests {
                 .iter()
                 .all(|order| matches!(order, Command::Move { .. }))
         );
-        assert!(!shows_crosshair(&mut app));
 
         let orders = click(&mut app, MouseButton::Right, ENEMY_PLACE);
         assert!(orders.contains(&Command::Attack {
             unit: SPITZMAUS,
             target: Target::Unit(ENEMY)
         }));
-        assert!(shows_crosshair(&mut app));
     }
 
     #[test]
@@ -413,7 +432,6 @@ mod tests {
             let orders = click(&mut app, MouseButton::Right, place);
             let unit = SPITZMAUS;
             assert_eq!(orders, [Command::Attack { unit, target }]);
-            assert!(shows_crosshair(&mut app));
         }
     }
 
@@ -433,7 +451,6 @@ mod tests {
         let refinery = building_at(0, Side::Blue, BuildingKind::Raffinerie, (30, 47));
         app.world_mut().spawn(refinery);
         assert_eq!(click(&mut app, MouseButton::Right, roof), to_cell(47));
-        assert!(!shows_crosshair(&mut app));
     }
 
     #[test]
@@ -449,7 +466,6 @@ mod tests {
             UiGlobalTransform::from_translation(ENEMY_PLACE * pixels_per_cell() - corner),
         ));
         assert_eq!(click(&mut app, MouseButton::Right, ENEMY_PLACE), NO_ORDERS);
-        assert!(!shows_crosshair(&mut app));
 
         press(&mut app, ATTACK_MOVE_KEY);
         assert_eq!(click(&mut app, MouseButton::Left, ENEMY_PLACE), NO_ORDERS);
@@ -463,7 +479,6 @@ mod tests {
         assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
 
         press(&mut app, ATTACK_MOVE_KEY);
-        assert!(shows_crosshair(&mut app));
         let orders = click(&mut app, MouseButton::Left, GROUND);
         assert!(
             matches!(orders[..], [Command::AttackMove { unit, .. }] if unit == SPITZMAUS),
@@ -489,7 +504,6 @@ mod tests {
     fn unarmed_units_do_not_attack() {
         let mut app = app(&[HAMSTER]);
         assert_eq!(click(&mut app, MouseButton::Right, ENEMY_PLACE), NO_ORDERS);
-        assert!(!shows_crosshair(&mut app));
         press(&mut app, ATTACK_MOVE_KEY);
         assert_eq!(click(&mut app, MouseButton::Left, GROUND), NO_ORDERS);
     }
@@ -501,32 +515,6 @@ mod tests {
             press(&mut app, STOP_KEY),
             [HAMSTER, SPITZMAUS].map(|unit| Command::Stop { unit })
         );
-    }
-
-    /// A base with a Reaktor that is ready. The Kommandantur covers the cells (34, 46) to (38, 48).
-    fn app_with_a_ready_reaktor() -> App {
-        let row = ".".repeat(64);
-        let map = format!(
-            "(
-                terrain: {:?},
-                credits: 5000,
-                units: [(side: Blue, unit: Spitzmaus, cell: (24, 40))],
-                buildings: [(side: Blue, building: Kommandantur, cell: (34, 46))],
-            )",
-            vec![row; 64]
-        );
-        let mut app = app_on(&map, &[UnitId(0)]);
-        let world = app.world_mut();
-        let reaktor = Product::Building(BuildingKind::Reaktor);
-        assert!(world.resource_mut::<Battle>().order_product(reaktor));
-        for _ in 0..300 {
-            world.run_system_once(advance_battle).unwrap();
-        }
-        assert_eq!(
-            world.resource::<Battle>().status(reaktor),
-            ProductStatus::Ready
-        );
-        app
     }
 
     #[derive(Resource, Default)]

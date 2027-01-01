@@ -3,6 +3,7 @@ mod announcer;
 mod battle;
 mod buildings;
 mod camera;
+mod cursors;
 mod destruction;
 mod effects;
 mod flimmer;
@@ -46,6 +47,7 @@ use crate::announcer::AnnouncerPlugin;
 use crate::battle::{BattlePlugin, PLAYER};
 use crate::buildings::BuildingsPlugin;
 use crate::camera::CameraPlugin;
+use crate::cursors::CursorsPlugin;
 use crate::destruction::DestructionPlugin;
 use crate::effects::EffectsPlugin;
 use crate::flimmer::FlimmerPlugin;
@@ -149,6 +151,7 @@ fn main() -> AppExit {
         SelectionPlugin,
         SelectionPanelPlugin,
         OrdersPlugin,
+        CursorsPlugin,
         HealthBarsPlugin,
         OverlayPlugin,
         AnnouncerPlugin,

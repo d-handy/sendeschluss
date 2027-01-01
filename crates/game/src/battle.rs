@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 #[cfg(test)]
 use sim::buildings::BuildingRules;
-use sim::buildings::{Building, BuildingKind};
+use sim::buildings::{Building, BuildingId, BuildingKind};
 use sim::construction::Site;
 use sim::flimmer::FlimmerCell;
 #[cfg(test)]
@@ -246,17 +246,9 @@ impl Battle {
     /// Sends the units to this cell and the cells around it. Hamsters harvest if it belongs to a field, and unload if
     /// it belongs to a refinery of the player.
     pub fn order_move(&mut self, units: &[UnitId], to: Cell) {
-        let refinery = self.simulation.buildings().iter().find(|building| {
-            building.side == PLAYER
-                && building.kind == BuildingKind::Raffinerie
-                && building.cells().any(|cell| cell == to)
-        });
-        let refinery = refinery.map(|building| building.id);
-        let terrain = self.simulation.map().terrain(to.x.into(), to.y.into());
-        let is_work = refinery.is_some() || terrain == Some(Terrain::Flimmer);
-        let (hamsters, others): (Vec<UnitId>, Vec<UnitId>) = units
-            .iter()
-            .partition(|&&unit| is_work && self.is_hamster(unit));
+        let refinery = self.refinery_at(to);
+        let (hamsters, others): (Vec<UnitId>, Vec<UnitId>) =
+            units.iter().partition(|&&unit| self.has_work(&[unit], to));
 
         self.orders
             .extend(hamsters.into_iter().map(|unit| match refinery {
@@ -264,6 +256,23 @@ impl Battle {
                 None => Command::Harvest { unit, cell: to },
             }));
         self.orders.extend(self.simulation.group_move(&others, to));
+    }
+
+    /// Whether at least one of the units is a Hamster that harvests or unloads if it is sent to this cell.
+    pub fn has_work(&self, units: &[UnitId], cell: Cell) -> bool {
+        let terrain = self.map().terrain(cell.x.into(), cell.y.into());
+        let is_workplace = terrain == Some(Terrain::Flimmer) || self.refinery_at(cell).is_some();
+        is_workplace && units.iter().any(|&unit| self.is_hamster(unit))
+    }
+
+    /// The refinery of the player that covers this cell.
+    fn refinery_at(&self, cell: Cell) -> Option<BuildingId> {
+        let refinery = self.buildings().iter().find(|building| {
+            building.side == PLAYER
+                && building.kind == BuildingKind::Raffinerie
+                && building.cells().any(|covered| covered == cell)
+        });
+        refinery.map(|building| building.id)
     }
 
     fn is_hamster(&self, id: UnitId) -> bool {
