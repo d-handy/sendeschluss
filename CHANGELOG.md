@@ -108,6 +108,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the map. A left click moves the camera there, and it follows the mouse as long as the button is held (#31).
 - A panel at the bottom shows the name, role and health of the selected units, and the number of their control group.
   Its buttons start an attack move and stop the units, like the keys A and S (#92).
+- The mouse cursor shows whether a click moves, attacks or harvests, or is not possible. The main menu uses the normal
+  pointer of the game as well (#93).
 - Map files can set the credits with which each side starts. The training ground starts with 5,000 (#26).
 
 ### Changed
